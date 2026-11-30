@@ -2042,13 +2042,14 @@ it can be reached and changed."
             (overlay-put ov 'priority 200)
             (overlay-put ov 'markdown-modern-type 'table-edit)))
          (is-sep
-          ;; Hide the whole line.  At the end of the buffer it has no line
-          ;; break of its own, so hide the one before it.
-          (let ((ov (if (< eol (point-max))
-                        (markdown-modern-render--get-overlay bol (1+ eol))
-                      (markdown-modern-render--get-overlay (max (point-min)
-                                                                (1- bol))
-                                                           eol))))
+          ;; Hide the whole line with the line break before it, so no
+          ;; line of its own is left.  Hiding its own line break instead
+          ;; leaves an invisible line above the next row: a pixel scroll
+          ;; up from that row finds nothing above it and stops there.
+          (let ((ov (if (> bol (point-min))
+                        (markdown-modern-render--get-overlay (1- bol) eol)
+                      (markdown-modern-render--get-overlay
+                       bol (min (point-max) (1+ eol))))))
             (overlay-put ov 'invisible t)
             (overlay-put ov 'priority 200)
             (overlay-put ov 'markdown-modern-type 'table)))

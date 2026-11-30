@@ -541,6 +541,59 @@ start instead."
   "Scroll text down by AMOUNT lines for `mwheel-scroll-down-function'."
   (markdown-modern--wheel-scroll #'scroll-down amount))
 
+;; `pixel-scroll-precision-mode' moves the window start itself and moves
+;; point only when it leaves the window, so point can end up within
+;; `scroll-margin' lines of the edge.  Redisplay then moves point out of
+;; the margin.  A table row drawn as a display string of several lines has
+;; no place for point inside it, and when redisplay finds none it scrolls
+;; the window back instead, so the wheel never gets past the table.
+
+(defun markdown-modern--pixel-scroll-margin ()
+  "Return the scroll margin of the selected window in pixels."
+  (* (min scroll-margin
+          (floor (* maximum-scroll-margin (window-text-height))))
+     (default-line-height)))
+
+(defun markdown-modern--fully-visible-y (pos)
+  "Return the y of POS in the selected window if its line is fully shown."
+  (pcase (pos-visible-in-window-p pos nil t)
+    (`(,_ ,y) y)))
+
+(defun markdown-modern--pixel-scroll-keep-point (forward)
+  "Move point to a line start out of the scroll margin, if it is not.
+FORWARD non-nil means the text scrolled up, so point is near the top
+margin and moves down; otherwise it moves up from the bottom margin."
+  (when (and (derived-mode-p 'markdown-modern-mode)
+             (> scroll-margin 0)
+             ;; Redisplay applies no margin at the end of the buffer.
+             (if forward
+                 (> (window-start) (point-min))
+               (not (pos-visible-in-window-p (point-max)))))
+    (let* ((margin (markdown-modern--pixel-scroll-margin))
+           (limit (- (window-text-height nil t) margin (default-line-height)))
+           (ok (lambda (y) (and y (if forward (>= y margin) (<= y limit))))))
+      (unless (funcall ok (markdown-modern--fully-visible-y (point)))
+        (when-let* ((pos (save-excursion
+                           (when (and forward (< (point) (window-start)))
+                             (goto-char (window-start)))
+                           (catch 'found
+                             (while (zerop (forward-line (if forward 1 -1)))
+                               (let ((y (markdown-modern--fully-visible-y (point))))
+                                 (cond ((funcall ok y) (throw 'found (point)))
+                                       ;; Past the window: leave point alone.
+                                       ((and (null y)
+                                             (not (pos-visible-in-window-p)))
+                                        (throw 'found nil)))))))))
+          (goto-char pos))))))
+
+(defun markdown-modern--pixel-scroll-down-page (&rest _)
+  "Keep point out of the top margin after a pixel scroll of the text up."
+  (markdown-modern--pixel-scroll-keep-point t))
+
+(defun markdown-modern--pixel-scroll-up-page (&rest _)
+  "Keep point out of the bottom margin after a pixel scroll of the text down."
+  (markdown-modern--pixel-scroll-keep-point nil))
+
 ;;; Mode Definition
 
 (defvar markdown-modern-mode-map
@@ -724,6 +777,11 @@ LOOKING-AT are as described there."
   (when markdown-modern-advise-window-splittable-p
     (advice-add 'window-splittable-p :around
                 #'markdown-modern--window-splittable-p))
+  ;; Global advice that acts only in markdown-modern buffers.
+  (advice-add 'pixel-scroll-precision-scroll-down-page :after
+              #'markdown-modern--pixel-scroll-down-page)
+  (advice-add 'pixel-scroll-precision-scroll-up-page :after
+              #'markdown-modern--pixel-scroll-up-page)
   (markdown-modern--update-text-width-everywhere)
   ;; Clean up when switching to another major mode
   (add-hook 'change-major-mode-hook #'markdown-modern--teardown-buffer nil t)
@@ -1325,9 +1383,13 @@ an edit again, but an edit can also change how distant text parses."
     (nreverse headings)))
 
 (defun markdown-modern-unload-function ()
-  "Remove the `window-splittable-p' advice when markdown-modern is unloaded.
+  "Remove the advice of markdown-modern when it is unloaded.
 Return nil so that `unload-feature' goes on with the normal unloading."
   (advice-remove 'window-splittable-p #'markdown-modern--window-splittable-p)
+  (advice-remove 'pixel-scroll-precision-scroll-down-page
+                 #'markdown-modern--pixel-scroll-down-page)
+  (advice-remove 'pixel-scroll-precision-scroll-up-page
+                 #'markdown-modern--pixel-scroll-up-page)
   nil)
 
 (provide 'markdown-modern)

@@ -103,6 +103,61 @@ text left the heading inside the paragraph's section for good."
               (kill-buffer))))
       (delete-file file))))
 
+(defmacro markdown-modern-jit-test--with-shown-table (&rest body)
+  "Show text, a table of tall rows and more text in the only window; run BODY.
+On a graphical display the rows are drawn as display strings of several
+lines each, as with the thin grid lines."
+  (declare (indent 0))
+  `(save-window-excursion
+     (delete-other-windows)
+     (with-temp-buffer
+       (switch-to-buffer (current-buffer))
+       (let ((markdown-modern-table-max-width 30)
+             (cell (mapconcat #'identity (make-list 12 "word") " ")))
+         (dotimes (_ 10) (insert "Some text.\n\n"))
+         (insert "| a | b |\n|---|---|\n")
+         (dotimes (_ 6) (insert (format "| %s | %s |\n" cell cell)))
+         (dotimes (_ 60) (insert "\nMore text.\n"))
+         (markdown-modern-mode)
+         (jit-lock-fontify-now)
+         ,@body))))
+
+(ert-deftest jit/pixel-scroll-up-past-table-header ()
+  "A pixel scroll up from the first table row moves above it.
+The hidden delimiter row must not leave an invisible line there."
+  (skip-unless (display-graphic-p))
+  (require 'pixel-scroll)
+  (markdown-modern-jit-test--with-shown-table
+    (goto-char (point-min))
+    (search-forward "| word")
+    (let ((row (line-beginning-position)))
+      (goto-char (point-max))
+      (set-window-start nil row)
+      (set-window-vscroll nil 0 t)
+      (redisplay t)
+      (pixel-scroll-precision-scroll-up 5)
+      (should (< (window-start) row)))))
+
+(ert-deftest jit/pixel-scroll-gets-past-tall-table-rows ()
+  "Pixel scrolling down gets past a table with `scroll-margin' set.
+Redisplay keeps point out of the margin; when it finds no place for point
+in a tall row it scrolled the window back, so the scroll stayed there."
+  (skip-unless (display-graphic-p))
+  (require 'pixel-scroll)
+  (let ((scroll-margin 7))
+    (markdown-modern-jit-test--with-shown-table
+      (let ((table-end (progn (goto-char (point-min))
+                              (search-forward "More text")
+                              (point))))
+        (goto-char (point-min))
+        (redisplay t)
+        (catch 'past
+          (dotimes (_ 300)
+            (pixel-scroll-precision-scroll-down 30)
+            (redisplay t)
+            (when (> (window-start) table-end) (throw 'past t))))
+        (should (> (window-start) table-end))))))
+
 (ert-deftest jit/window-resize-refits-tables ()
   "Tables are drawn again when a window resize changes the width they fit."
   (save-window-excursion

@@ -1183,10 +1183,12 @@ No grid line takes a screen line of its own, and the delimiter row is hidden."
       ;; No box characters and no separate grid lines.
       (should-not (seq-some (lambda (ov) (overlay-get ov 'before-string))
                             (overlays-in (point-min) (point-max))))
-      ;; The delimiter row, with its line break, is invisible.
-      (should (get-char-property 11 'invisible))
-      (should (get-char-property 20 'invisible))
-      (should-not (get-char-property 21 'invisible)))))
+      ;; The delimiter row is invisible with the line break before it, so
+      ;; the header line ends right before the first body row.
+      (should-not (get-char-property 9 'invisible))
+      (should (get-char-property 10 'invisible))
+      (should (get-char-property 19 'invisible))
+      (should-not (get-char-property 20 'invisible)))))
 
 (ert-deftest render/table-thin-lines-multi-line-row ()
   "Only the first screen line of a wrapped row gets the line above it."
