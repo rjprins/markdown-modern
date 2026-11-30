@@ -423,6 +423,18 @@ Inherits `fixed-pitch' so columns stay aligned under `variable-pitch-mode'."
   "Face for the table grid lines (borders and separator row)."
   :group 'markdown-modern-faces)
 
+(defface markdown-modern-table-edit
+  '((((background light))
+     :inherit markdown-modern-table
+     :background "#f0f0f0"
+     :extend t)
+    (((background dark))
+     :inherit markdown-modern-table
+     :background "#252530"
+     :extend t))
+  "Face for the source of the table row being edited."
+  :group 'markdown-modern-faces)
+
 (defface markdown-modern-table-cell
   '((t :inherit fixed-pitch))
   "Face for table cell content."

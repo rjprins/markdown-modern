@@ -1206,18 +1206,24 @@ No grid line takes a screen line of its own, and the delimiter row is hidden."
                                                          :underline))))))
 
 (ert-deftest render/table-thin-lines-edited-row ()
-  "The row being edited keeps each `|' as itself, in the thin line's face.
-With a `display' on a `|', Emacs can draw point on a neighbouring line."
+  "The row being edited is its source, with no lines; the row above closes.
+Each `|' stays itself, with no `display': with one, Emacs can draw point on
+a neighbouring line.  The row above gets the line under it."
   (markdown-modern-render-test--with-thin-lines
-      "| a | b |\n|---|---|\n| 1 | 2 |\n"
+      "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n"
     (setq markdown-modern--revealed-region (markdown-modern--markup-element-at 23))
     (markdown-modern--jit-fontify (point-min) (point-max))
     (dolist (p '(21 25 29))
       (should (eq (char-after p) ?|))
       (should-not (get-char-property p 'display))
-      (should (eql (plist-get (get-char-property p 'face) :height) 0.1)))
-    (should (plist-get (get-char-property 23 'face) :overline))
-    (should (plist-get (get-char-property 23 'face) :underline))))
+      (should (memq 'markdown-modern-table-border
+                    (ensure-list (get-char-property p 'face)))))
+    (should (eq (get-char-property 23 'face) 'markdown-modern-table-edit))
+    (let ((rows (markdown-modern-render-test--shown-rows)))
+      ;; The header above the edited row, and the row below it.
+      (should (= (length rows) 2))
+      (should (markdown-modern-render-test--face-attr (nth 0 rows) 2 :underline))
+      (should (markdown-modern-render-test--face-attr (nth 1 rows) 2 :overline)))))
 
 (ert-deftest render/table-thin-lines-delimiter-shown-while-editing-header ()
   "Editing the header row shows the delimiter row, so it can be reached."
@@ -1262,26 +1268,24 @@ reveal-at-point logic leaves them intact while a neighbouring row is edited."
       (should (= num-cols 2))
       (should (<= (+ (apply #'+ widths) overhead) markdown-modern-table-max-width)))))
 
-(ert-deftest render/table-active-row-pads-with-spaces ()
-  "The active row aligns by padding cells with literal table-face spaces.
-Padding with real spaces (a virtual `before-string'), rather than pixel
-`:align-to', keeps columns aligned to the box at any `text-scale' zoom, where
-`window-font-width' is unreliable."
+(ert-deftest render/table-active-row-shows-source ()
+  "The row being edited is its source as written, on the edit background.
+It is not padded to the columns: a long row would wrap across them."
   (markdown-modern-render-test--with "| name | x |\n|---|---|\n| a | b |\n"
     (goto-char (point-min))
     (forward-line 2)
-    (setq markdown-modern--revealed-region
-          (markdown-modern--markup-element-at (+ (point) 2)))
-    (markdown-modern--jit-fontify (point-min) (point-max))
-    (let ((pad nil) (align nil))
-      (dolist (ov (overlays-in (point-min) (point-max)))
+    (let ((bol (point)))
+      (setq markdown-modern--revealed-region
+            (markdown-modern--markup-element-at (+ bol 2)))
+      (markdown-modern--jit-fontify (point-min) (point-max))
+      (dolist (ov (overlays-in bol (line-end-position)))
         (when (eq (overlay-get ov 'markdown-modern-type) 'table-edit)
-          (let ((bs (overlay-get ov 'before-string))
-                (d (overlay-get ov 'display)))
-            (when (and (stringp bs) (string-match-p "\\` +\\'" bs)) (setq pad t))
-            (when (and (consp d) (eq (car d) 'space)) (setq align t)))))
-      (should pad)              ; padding is literal spaces
-      (should-not align))))     ; not pixel :align-to
+          (should-not (overlay-get ov 'before-string))
+          (should-not (overlay-get ov 'display))))
+      (should (eq (get-char-property (+ bol 2) 'face) 'markdown-modern-table-edit))
+      ;; The background goes on to the window edge.
+      (should (eq (get-char-property (line-end-position) 'face)
+                  'markdown-modern-table-edit)))))
 
 (ert-deftest render/table-cell-wraps-when-narrow ()
   "A cell wider than its column wraps onto multiple lines instead of eliding."
@@ -1363,29 +1367,19 @@ text below would shift when the fence is revealed at point."
       (should (= swallowed 0)))))   ; neither hides a line break
 
 (ert-deftest render/table-edit-cursor-tracks-text ()
-  "The active cell's text/spaces stay real; only fill is a virtual before-string.
-Nothing must `display' over the cell's interior text -- if it did, point inside
-it (e.g. on a space typed between words) would draw the cursor at the cell's
-edge instead of next to the text.  Padding is virtual `before-string' before the
-closing pipe.  Only the pipe glyphs (`│') may carry a `display'."
+  "Nothing covers the text of the row being edited.
+If anything did `display' over it, point inside it (e.g. on a space typed
+between words) would draw the cursor somewhere else than the text."
   (markdown-modern-render-test--with "| name | x |\n|---|---|\n| a | b |\n"
     (goto-char (point-min))
     (forward-line 2)                    ; the "| a | b |" data row
-    (setq markdown-modern--revealed-region
-          (markdown-modern--markup-element-at (+ (point) 2)))
-    (markdown-modern--jit-fontify (point-min) (point-max))
-    (let ((fill-before-strings 0) (display-over-text 0))
-      (dolist (ov (overlays-in (point-min) (point-max)))
-        (when (eq (overlay-get ov 'markdown-modern-type) 'table-edit)
-          (let ((bs (overlay-get ov 'before-string))
-                (d (overlay-get ov 'display)))
-            (when (and (stringp bs) (string-match-p "\\` +\\'" bs))
-              (setq fill-before-strings (1+ fill-before-strings)))
-            ;; the only display overlays may be the pipe glyphs
-            (when (and (stringp d) (not (string-match-p "│" d)))
-              (setq display-over-text (1+ display-over-text))))))
-      (should (> fill-before-strings 0))    ; padding is virtual
-      (should (= display-over-text 0)))))   ; cell text is never covered
+    (let ((bol (point)))
+      (setq markdown-modern--revealed-region
+            (markdown-modern--markup-element-at (+ bol 2)))
+      (markdown-modern--jit-fontify (point-min) (point-max))
+      (dotimes (i (- (line-end-position) bol))
+        (should-not (get-char-property (+ bol i) 'display))
+        (should-not (get-char-property (+ bol i) 'invisible))))))
 
 (ert-deftest render/mermaid-fence-variants ()
   "Tree-sitter Mermaid fences deliver only the body to the SVG renderer."

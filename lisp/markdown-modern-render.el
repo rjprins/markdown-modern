@@ -1874,63 +1874,27 @@ row as an overline, BELOW the line below it as an underline."
     (overlay-put ov 'markdown-modern-type 'table-edit)
     ov))
 
-(defun markdown-modern-render--table-row-edit (bol eol is-header widths
-                                                   &optional thin)
-  "Render the table row BOL..EOL as an editable, aligned grid row.
-The cell text stays as real, editable buffer text; each `|' is shown as a `│'
-glyph, and each cell's surrounding whitespace is replaced by table-face spaces
-that pad it to its column width from WIDTHS.  Because the padding is literal
-spaces in the same fixed-pitch face the box uses, the column borders line up
-exactly with the rest of the box at any zoom/`text-scale' level -- no pixel
-measurement, which `window-font-width' reports incorrectly under remapping.
-IS-HEADER selects the header face.  Re-aligns live: each edit re-renders the
-row, recomputing the padding for the cell's new content width.
-
-THIN, on a graphical display, is a plist from
-`markdown-modern-render--table-thin-lines'.  Each `|' then keeps its own glyph
-in the face of a thin line, and the row's face gets the line above it (and
-below it, with :last), as in the rows that are not being edited."
-  (let* ((face (if thin
-                   (markdown-modern-render--table-thin-row-face
-                    thin is-header t (plist-get thin :last))
-                 (if is-header 'markdown-modern-table-header 'markdown-modern-table)))
-         (glyph (propertize "│" 'face 'markdown-modern-table-border))
-         (pipes nil))
-    ;; Face over the whole line so the cell text uses the fixed-pitch table font
-    ;; (matching the box metrics) without hiding the text.
-    (let ((ov (markdown-modern-render--get-overlay bol eol)))
-      (overlay-put ov 'face face)
-      (overlay-put ov 'priority 200)
-      (overlay-put ov 'markdown-modern-type 'table-edit))
-    ;; Collect the pipe positions, then glyph each one.
-    (setq pipes (mapcar (lambda (i) (+ bol i))
-                        (markdown-modern-render--unescaped-pipes
-                         (buffer-substring-no-properties bol eol))))
-    (dolist (p pipes)
-      (if thin
-          ;; Over the row's own face.
-          (overlay-put (markdown-modern-render--table-edit-overlay
-                        p (1+ p) 'face (plist-get thin :face))
-                       'priority 201)
-        (markdown-modern-render--table-edit-overlay p (1+ p) 'display glyph)))
-    ;; Pad each cell (between consecutive pipes) to `width' + 2 display columns.
-    ;; The cell's own text and spaces stay REAL buffer text -- nothing `display's
-    ;; over them -- so point tracks exactly where you type, including spaces
-    ;; typed between words.  Only the remaining fill is added as a virtual
-    ;; `before-string' just before the closing pipe; point never enters it.
-    (let ((col 0) (ps pipes))
-      (while (and (cdr ps) (nth col widths))
-        (let* ((pk1 (cadr ps))
-               (raw-width (string-width
-                           (buffer-substring-no-properties (1+ (car ps)) pk1)))
-               (fill (- (+ (nth col widths) 2) raw-width)))
-          (when (> fill 0)
-            (let ((ov (markdown-modern-render--get-overlay pk1 (1+ pk1))))
-              (overlay-put ov 'before-string
-                           (propertize (make-string fill ?\s) 'face face))
-              (overlay-put ov 'priority 200)
-              (overlay-put ov 'markdown-modern-type 'table-edit))))
-        (setq col (1+ col) ps (cdr ps))))))
+(defun markdown-modern-render--table-row-edit (bol eol is-header)
+  "Show the table row BOL..EOL as its source, to be edited.
+A row's text is one buffer line, and Emacs cannot wrap one line inside
+several columns, so a row longer than the window cannot keep the grid.  The
+row is shown instead as a strip of its Markdown source across the whole
+width, in `markdown-modern-table-edit', with no grid lines on it.  Its `|'
+show in the colour of the grid.  Nothing covers the text, so point is where
+the typing goes.  IS-HEADER makes the text bold."
+  (let ((ov (markdown-modern-render--get-overlay
+             bol (min (point-max) (1+ eol)))))
+    (overlay-put ov 'face (if is-header
+                              '(markdown-modern-table-header
+                                markdown-modern-table-edit)
+                            'markdown-modern-table-edit))
+    (overlay-put ov 'priority 200)
+    (overlay-put ov 'markdown-modern-type 'table-edit))
+  (dolist (i (markdown-modern-render--unescaped-pipes
+              (buffer-substring-no-properties bol eol)))
+    (overlay-put (markdown-modern-render--table-edit-overlay
+                  (+ bol i) (+ bol i 1) 'face 'markdown-modern-table-border)
+                 'priority 201)))
 
 (defun markdown-modern-render--table (elem)
   "Render table element ELEM using per-row overlays for reliable display.
@@ -1990,12 +1954,12 @@ Always finds the COMPLETE table by scanning beyond element boundaries."
 Each source line gets one content overlay; the horizontal grid lines (top,
 bottom and the dividers between data rows) are drawn as independent overlays
 carrying `before-string'/`after-string' so they survive while an individual row
-is edited.  The row overlapping `markdown-modern--revealed-region' is rendered
-in place as an editable, aligned grid row (see
-`markdown-modern-render--table-row-edit'); every other row shows the rendered
-box.  Overlays override `line-prefix'/`wrap-prefix' with empty strings: Emacs
-applies those to every visual line, and the buffer-local indent would otherwise
-push the box past the window width and wrap it.
+is edited.  The row overlapping `markdown-modern--revealed-region' shows as
+its source, to be edited (see `markdown-modern-render--table-row-edit');
+every other row shows the rendered box.  Overlays override
+`line-prefix'/`wrap-prefix' with empty strings: Emacs applies those to every
+visual line, and the buffer-local indent would otherwise push the box past
+the window width and wrap it.
 
 On a graphical display the grid is drawn with thin lines instead, see
 `markdown-modern-render--table-create-thin-overlays'."
@@ -2011,7 +1975,8 @@ it, and the bottom line an underline on the last screen line of the last row,
 so a grid line takes no screen line of its own.  The line under the header is
 the overline of the first data row, and the delimiter row is invisible; it
 shows as its `| --- |' source while it or the header row is being edited, so
-it can be reached and changed."
+it can be reached and changed.  The row being edited has no lines, so the
+row above it draws an underline too."
   (let* ((thin (markdown-modern-render--table-thin-lines))
          (vertical (plist-get thin :vertical))
          (reveal markdown-modern--revealed-region)
@@ -2027,6 +1992,16 @@ it can be reached and changed."
                                      (and (or (nth 2 info) (nth 3 info))
                                           (funcall active-of info)))
                                    row-info))
+         ;; The edited row has no grid lines, so the row drawn above it
+         ;; draws the line between them, as the last row does.
+         (above-active (let ((i 0) above found)
+                         (dolist (info row-info)
+                           (cond (found)
+                                 ((and (not (nth 2 info)) (funcall active-of info))
+                                  (setq found t))
+                                 ((not (nth 2 info)) (setq above i)))
+                           (setq i (1+ i)))
+                         (and found above)))
          (row-idx 0))
     (dolist (info row-info)
       (let* ((bol (nth 0 info))
@@ -2037,10 +2012,7 @@ it can be reached and changed."
              (cells (nth row-idx rows)))
         (cond
          ((and is-sep show-delimiter)
-          (let ((ov (markdown-modern-render--get-overlay bol eol)))
-            (overlay-put ov 'face 'markdown-modern-table)
-            (overlay-put ov 'priority 200)
-            (overlay-put ov 'markdown-modern-type 'table-edit)))
+          (markdown-modern-render--table-row-edit bol eol nil))
          (is-sep
           ;; Hide the whole line with the line break before it, so no
           ;; line of its own is left.  Hiding its own line break instead
@@ -2054,8 +2026,7 @@ it can be reached and changed."
             (overlay-put ov 'priority 200)
             (overlay-put ov 'markdown-modern-type 'table)))
          ((funcall active-of info)
-          (markdown-modern-render--table-row-edit
-           bol eol is-hdr widths (append (list :last is-last) thin)))
+          (markdown-modern-render--table-row-edit bol eol is-hdr))
          (t
           (let* ((shown (copy-sequence
                          (markdown-modern-render--table-format-row
@@ -2073,7 +2044,7 @@ it can be reached and changed."
             (add-face-text-property 0 first-end
                                     (list :overline (plist-get thin :color))
                                     nil shown)
-            (when is-last
+            (when (or is-last (eql row-idx above-active))
               (add-face-text-property
                last-start len
                (list :underline (list :color (plist-get thin :color)
@@ -2122,15 +2093,9 @@ See `markdown-modern-render--table-create-overlays'."
           (markdown-modern-render--table-border-overlay bol row-separator nil))
         ;; The row itself: editable when active, boxed otherwise.
         (cond
-         ((and active is-sep)
-          ;; Editing the delimiter row: show its raw `| --- |' source (in the
-          ;; fixed-pitch table font) so its alignment markers can be edited.
-          (let ((ov (markdown-modern-render--get-overlay bol eol)))
-            (overlay-put ov 'face 'markdown-modern-table)
-            (overlay-put ov 'priority 200)
-            (overlay-put ov 'markdown-modern-type 'table-edit)))
          (active
-          (markdown-modern-render--table-row-edit bol eol is-hdr widths))
+          ;; The delimiter row too, so its alignment markers can be edited.
+          (markdown-modern-render--table-row-edit bol eol is-hdr))
          (t
           (let ((formatted (markdown-modern-render--table-format-row cells widths is-sep))
                 (face (if is-hdr 'markdown-modern-table-header 'markdown-modern-table))
