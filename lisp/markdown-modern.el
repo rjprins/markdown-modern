@@ -784,12 +784,14 @@ LOOKING-AT are as described there."
   ;; body size, so a second run computes the same margins and stops there.
   (add-hook 'window-size-change-functions #'markdown-modern--update-text-width nil t)
   (add-hook 'window-buffer-change-functions #'markdown-modern--update-text-width nil t)
-  ;; Run after the margin is set, which changes the width tables fit.
-  (add-hook 'window-size-change-functions #'markdown-modern--refit-tables 90 t)
-  ;; Tables fit the narrowest window on the buffer, which changes when another
-  ;; window starts or stops showing it.  This hook runs then, in every window
-  ;; on that frame that still shows the buffer.
+  ;; Tables fit the narrowest window that shows the buffer.  This hook runs
+  ;; when a window on a frame that shows the buffer is added, deleted,
+  ;; resized or shows another buffer, after the margins are set.
   (add-hook 'window-configuration-change-hook #'markdown-modern--refit-tables nil t)
+  ;; This one also runs, in this buffer, when a window on another frame stops
+  ;; showing it.  A deleted frame runs neither.
+  (add-hook 'window-buffer-change-functions #'markdown-modern--refit-tables nil t)
+  (add-hook 'after-delete-frame-functions #'markdown-modern--refit-tables-everywhere)
   ;; Line numbers take part of the text area without changing its size.
   (add-hook 'display-line-numbers-mode-hook #'markdown-modern--on-line-numbers nil t)
   (when markdown-modern-advise-window-splittable-p
@@ -823,8 +825,9 @@ narrower than TEXT-PX gets no margin."
 (defun markdown-modern--text-width-px (window)
   "Return the pixel width of WINDOW's text area at the reading width.
 That is `markdown-modern-text-width' plus `markdown-modern-left-margin'
-columns of the buffer's default font, plus the line numbers if shown.  Call
-it with WINDOW's buffer current."
+columns of the buffer's default font, plus room for the line numbers if
+shown (see `markdown-modern-render--line-numbers-px').  Call it with WINDOW's
+buffer current."
   (let ((font-px (if (eq (window-frame window) (selected-frame))
                      (default-font-width)
                    ;; Selecting the frame makes its selected window's buffer
@@ -833,9 +836,7 @@ it with WINDOW's buffer current."
                      (with-selected-frame (window-frame window)
                        (with-current-buffer buffer (default-font-width)))))))
     (+ (* (+ markdown-modern-text-width markdown-modern-left-margin) font-px)
-       (if display-line-numbers
-           (with-selected-window window (line-number-display-width t))
-         0))))
+       (markdown-modern-render--line-numbers-px window))))
 
 (defvar-local markdown-modern--right-margins nil
   "Right margins markdown-modern set in windows of this buffer, newest first.
@@ -894,22 +895,27 @@ There is no margin while lines are truncated, so they scroll at full width."
             (unless (= new-right right)
               (set-window-margins win (car margins) new-right))))))))
 
-(defun markdown-modern--refit-tables (&optional window)
-  "Draw the tables again if WINDOW changed the width they fit.
-WINDOW's buffer is the one whose tables are checked; with no WINDOW, the
-current buffer's.  Tables are drawn to fit the narrowest window that shows
-the buffer, so a split, a resize or another window on the buffer can leave
-them too wide or too narrow."
-  (when (or (null window) (window-live-p window))
-    (with-current-buffer (if window (window-buffer window) (current-buffer))
-      (when (and (derived-mode-p 'markdown-modern-mode)
-                 markdown-modern--rendering-enabled
-                 markdown-modern-render--table-display-width
-                 (not markdown-modern-table-max-width)
-                 (/= markdown-modern-render--table-display-width
-                     (markdown-modern-render--table-display-width)))
-        (setq markdown-modern-render--table-display-width nil)
-        (jit-lock-refontify)))))
+(defun markdown-modern--refit-tables (&optional _window)
+  "Draw the current buffer's tables again if the width they fit changed.
+Tables are drawn to fit the narrowest window that shows the buffer, so a
+split, a resize, or a window that starts or stops showing the buffer can
+leave them too wide or too narrow.  A window hook passes the window that
+changed, which is not used: it may show another buffer by now."
+  (when (and (derived-mode-p 'markdown-modern-mode)
+             markdown-modern--rendering-enabled
+             markdown-modern-render--table-display-width
+             (not markdown-modern-table-max-width)
+             (/= markdown-modern-render--table-display-width
+                 (markdown-modern-render--table-display-width)))
+    (setq markdown-modern-render--table-display-width nil)
+    (jit-lock-refontify)))
+
+(defun markdown-modern--refit-tables-everywhere (&optional _frame)
+  "Refit the tables of every markdown-modern buffer.
+Run after a frame is deleted, which may have held a buffer's narrowest window."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (markdown-modern--refit-tables))))
 
 (defun markdown-modern--update-text-width-everywhere ()
   "Update the reading width in every window that shows the current buffer."
@@ -936,8 +942,8 @@ them too wide or too narrow."
   (remove-hook 'change-major-mode-hook #'markdown-modern--teardown-buffer t)
   (remove-hook 'window-size-change-functions #'markdown-modern--update-text-width t)
   (remove-hook 'window-buffer-change-functions #'markdown-modern--update-text-width t)
-  (remove-hook 'window-size-change-functions #'markdown-modern--refit-tables t)
   (remove-hook 'window-configuration-change-hook #'markdown-modern--refit-tables t)
+  (remove-hook 'window-buffer-change-functions #'markdown-modern--refit-tables t)
   (remove-hook 'display-line-numbers-mode-hook #'markdown-modern--on-line-numbers t)
 
   ;; Reset state
@@ -1028,7 +1034,7 @@ the new code and overlays take effect."
   "Toggle between line wrapping and a horizontal-scroll view.
 Long unwrapped lines (e.g. code) can then be read by scrolling horizontally
 \(\\[scroll-left] / \\[scroll-right]) instead of soft-wrapping.  Tables are
-already sized to fit the window (over-long cells are elided with `…'), so they
+already sized to fit the window (over-long cells wrap onto more lines), so they
 never wrap regardless; to read a wide table at its natural width, set
 `markdown-modern-table-max-width' to a large number and turn this on to scroll.
 This remembers and restores whatever wrapping minor modes were active, so it
@@ -1408,13 +1414,15 @@ an edit again, but an edit can also change how distant text parses."
     (nreverse headings)))
 
 (defun markdown-modern-unload-function ()
-  "Remove the advice of markdown-modern when it is unloaded.
+  "Remove the advice and global hook of markdown-modern when it is unloaded.
 Return nil so that `unload-feature' goes on with the normal unloading."
   (advice-remove 'window-splittable-p #'markdown-modern--window-splittable-p)
   (advice-remove 'pixel-scroll-precision-scroll-down-page
                  #'markdown-modern--pixel-scroll-down-page)
   (advice-remove 'pixel-scroll-precision-scroll-up-page
                  #'markdown-modern--pixel-scroll-up-page)
+  (remove-hook 'after-delete-frame-functions
+               #'markdown-modern--refit-tables-everywhere)
   nil)
 
 (provide 'markdown-modern)

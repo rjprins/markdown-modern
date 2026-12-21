@@ -176,6 +176,33 @@ in a tall row it scrolled the window back, so the scroll stayed there."
       (markdown-modern--refit-tables)
       (should-not (get-text-property 1 'fontified)))))
 
+(defun markdown-modern-jit-test--run-local-hook (hook &rest args)
+  "Call the current buffer's own functions on HOOK with ARGS.
+Redisplay runs the window change hooks this way, but batch Emacs does not
+redisplay, so a test has to run them itself."
+  (dolist (fn (symbol-value hook))
+    (unless (eq fn t) (apply fn args))))
+
+(defmacro markdown-modern-jit-test--with-two-windows (&rest body)
+  "Run BODY with a table buffer in a narrow and a wide window, tables drawn.
+BODY can use `buffer', `narrow' and `wide'.  The wide window is selected."
+  (declare (indent 0))
+  `(save-window-excursion
+     (delete-other-windows)
+     (with-temp-buffer
+       (insert "| a | b |\n|---|---|\n| 1 | 2 |\n\ntext\n")
+       (let* ((buffer (current-buffer))
+              (narrow (selected-window))
+              (wide (split-window-right 28)))
+         (ignore buffer narrow wide)
+         (set-window-buffer narrow buffer)
+         (set-window-buffer wide buffer)
+         (select-window wide)
+         (markdown-modern-mode)
+         (jit-lock-fontify-now)
+         (should (get-text-property 1 'fontified))
+         ,@body))))
+
 (ert-deftest jit/narrower-window-on-buffer-refits-tables ()
   "Showing the buffer in a narrower window draws its tables again."
   (save-window-excursion
@@ -191,27 +218,37 @@ in a tall row it scrolled the window back, so the scroll stayed there."
         (jit-lock-fontify-now)
         (should (get-text-property 1 'fontified))
         (set-window-buffer narrow buffer)
-        (run-hooks 'window-configuration-change-hook)
+        (markdown-modern-jit-test--run-local-hook
+         'window-buffer-change-functions narrow)
         (should-not (get-text-property 1 'fontified))))))
 
 (ert-deftest jit/narrow-window-leaving-buffer-refits-tables ()
-  "When the narrowest window shows another buffer, tables widen again."
-  (save-window-excursion
-    (delete-other-windows)
+  "When the narrowest window shows another buffer, tables widen again.
+Emacs runs the hook of the buffer the window left, with that buffer current,
+also when the window is on another frame."
+  (markdown-modern-jit-test--with-two-windows
+    (set-window-buffer narrow (get-buffer-create "*Messages*"))
+    (markdown-modern-jit-test--run-local-hook
+     'window-buffer-change-functions narrow)
+    (should-not (get-text-property 1 'fontified))))
+
+(ert-deftest jit/narrow-window-deleted-refits-tables ()
+  "When the narrowest window is deleted, tables widen again."
+  (markdown-modern-jit-test--with-two-windows
+    (delete-window narrow)
+    (markdown-modern-jit-test--run-local-hook 'window-configuration-change-hook)
+    (should-not (get-text-property 1 'fontified))))
+
+(ert-deftest jit/deleted-frame-refits-tables ()
+  "Deleting a frame refits the tables of every buffer it showed.
+No window change hook runs for a frame that is gone."
+  (markdown-modern-jit-test--with-two-windows
+    (should (memq #'markdown-modern--refit-tables-everywhere
+                  after-delete-frame-functions))
+    (delete-window narrow)
     (with-temp-buffer
-      (insert "| a | b |\n|---|---|\n| 1 | 2 |\n\ntext\n")
-      (let* ((buffer (current-buffer))
-             (narrow (selected-window))
-             (wide (split-window-right 28)))
-        (set-window-buffer narrow buffer)
-        (set-window-buffer wide buffer)
-        (select-window wide)
-        (markdown-modern-mode)
-        (jit-lock-fontify-now)
-        (should (get-text-property 1 'fontified))
-        (set-window-buffer narrow (get-buffer-create "*Messages*"))
-        (run-hooks 'window-configuration-change-hook)
-        (should-not (get-text-property 1 'fontified))))))
+      (markdown-modern--refit-tables-everywhere (selected-frame)))
+    (should-not (get-text-property 1 'fontified))))
 
 (ert-deftest jit/line-numbers-refit-tables ()
   "Turning on line numbers draws tables again, in the width that is left."

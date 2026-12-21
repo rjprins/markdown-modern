@@ -1344,6 +1344,28 @@ The box then fits; the cells wrap and nothing is cut off."
       (should (equal (markdown-modern-render--table-wrap-cell "日本語" 2)
                      '("日" "本" "語"))))))
 
+(ert-deftest render/table-wrap-keeps-character-sequences-whole ()
+  "A wrapped cell never breaks inside a sequence of characters drawn as one.
+That is a character with a variation selector or skin tone, characters
+joined by a zero width joiner, and the two letters of a flag."
+  (let ((markdown-modern-table-max-cell-lines nil)
+        (cases '(("⚠️⚠️⚠️⚠️" . 3)
+                 ("👨‍👩‍👧 ab" . 2)
+                 ("👍🏽👍🏽" . 4)
+                 ("🇳🇱🇳🇱" . 3)
+                 ("é́é́" . 1))))
+    (pcase-dolist (`(,content . ,width) cases)
+      (let ((lines (markdown-modern-render--table-wrap-cell content width)))
+        (should (equal (apply #'concat lines) (string-replace " " "" content)))
+        (dolist (line lines)
+          (let ((first (aref line 0)))
+            (should-not (zerop (char-width first)))
+            (should-not (<= #x1F3FB first #x1F3FF)))
+          (should-not (= (aref line (1- (length line))) #x200D)))
+        ;; A flag's two letters stay on one line.
+        (when (string-prefix-p "🇳" content)
+          (should (equal lines '("🇳🇱" "🇳🇱"))))))))
+
 (ert-deftest render/table-width-fits-narrowest-window ()
   "All windows on a buffer share its tables, so tables fit the narrowest one."
   (save-window-excursion
@@ -1357,8 +1379,45 @@ The box then fits; the cells wrap and nothing is cut off."
              (right (split-window-right 28))
              (narrow (markdown-modern-render--table-display-width)))
         (should (< (window-body-width left) (window-body-width right)))
+        (should (= narrow (markdown-modern-render--table-window-width left)))
+        (should (< narrow (markdown-modern-render--table-window-width right)))
         (select-window right)
         (should (= (markdown-modern-render--table-display-width) narrow))))))
+
+(ert-deftest render/table-width-ignores-text-scale-in-terminal ()
+  "A terminal draws every character in one column, whatever the text scale."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (insert "| a | b |\n|---|---|\n| 1 | 2 |\n")
+      (switch-to-buffer (current-buffer))
+      (markdown-modern-mode)
+      (should-not (display-graphic-p))
+      (let ((markdown-modern-table-max-width nil)
+            (plain (markdown-modern-render--table-display-width)))
+        (dolist (scale '(1 2 3 -1))
+          (text-scale-set scale)
+          (should (= (markdown-modern-render--table-display-width) plain)))))))
+
+(ert-deftest render/table-width-allows-for-largest-line-number ()
+  "Tables leave room for the largest line number, not just those in view.
+Line numbers grow a column when the window scrolls past line 99, and tables
+drawn before that must still fit."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (insert "| a | b |\n|---|---|\n| 1 | 2 |\n")
+      (dotimes (_ 150) (insert "text\n"))
+      (goto-char (point-min))
+      (switch-to-buffer (current-buffer))
+      (markdown-modern-mode)
+      (let ((markdown-modern-table-max-width nil)
+            (plain (markdown-modern-render--table-display-width)))
+        (display-line-numbers-mode 1)
+        ;; Three digits and a column of padding on each side.
+        (should (<= (markdown-modern-render--table-display-width) (- plain 5)))
+        (setq-local display-line-numbers-width 6)
+        (should (<= (markdown-modern-render--table-display-width) (- plain 8)))))))
 
 (ert-deftest render/table-width-leaves-room-for-line-numbers ()
   "Line numbers take part of the text area, so tables get that much less."

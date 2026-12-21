@@ -200,8 +200,9 @@
   "Line numbers come on top of the reading width."
   (markdown-modern-setup-test--with-window 40
     (setq-local display-line-numbers t)
-    (cl-letf (((symbol-function 'line-number-display-width) (lambda (&rest _) 5)))
-      (markdown-modern--update-text-width))
+    ;; Three digits and a column of padding on each side.
+    (setq-local display-line-numbers-width 3)
+    (markdown-modern--update-text-width)
     (should (= (window-body-width) 49))))
 
 (ert-deftest setup/text-width-settles-after-split ()

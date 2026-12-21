@@ -11,6 +11,9 @@ on [Keep a Changelog](https://keepachangelog.com/).
   line was a `│` character, which in many fonts is shorter than the line, so
   it showed as a dashed line. The horizontal lines no longer take a line of
   their own, so tables are shorter. A terminal still draws box characters.
+- `markdown-modern-table-min-column-width` is now a preferred minimum. When a
+  table does not fit at that width, as in a narrow window, its columns get
+  narrower, so the box still fits the window.
 
 ### Fixed
 
@@ -24,14 +27,19 @@ on [Keep a Changelog](https://keepachangelog.com/).
   wheel step now moves on to the next source line. Thanks to Hemant Kumar
   ([@gnufied](https://github.com/gnufied)) for the report and the analysis
   ([#19](https://github.com/rjprins/markdown-modern/issues/19)).
-- Tables now fit the window in four more cases. Before, they grew wider than
-  the window and the box broke up. A cell with wide characters, as in Chinese
-  or Japanese, now wraps by screen columns, not by characters. In a narrow
-  window, columns can go below `markdown-modern-table-min-column-width`. With
-  line numbers on, tables leave room for them. When the buffer shows in more
-  than one window, tables fit the narrowest one. They widen again when that
+- Tables now fit the window in more cases. Before, they grew wider than the
+  window and the box broke up. A cell with wide characters, as in Chinese or
+  Japanese, now wraps by screen columns, not by characters, and never inside
+  an emoji. With line numbers on, tables leave room for the largest line
+  number in the buffer. When the buffer shows in more than one window, also
+  on another frame, tables fit the narrowest one. They widen again when that
   window closes or shows another buffer. Thanks to Samuel Michael Vanie
   ([@SamuelVanie](https://github.com/SamuelVanie)) for these fixes.
+- In a terminal, zooming the text with `C-x C-+` no longer makes tables
+  narrower. A terminal cannot draw larger text, so the zoom changes nothing
+  there.
+- Turning line numbers on or off keeps the reading width. Before, the text
+  lost the width of the line numbers until the window changed size.
 
 ## [2.2.0] - 2026-11-16
 

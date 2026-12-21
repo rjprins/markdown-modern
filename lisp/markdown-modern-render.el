@@ -1579,14 +1579,12 @@ margins and line numbers."
   :group 'markdown-modern)
 
 (defcustom markdown-modern-table-min-column-width 8
-  "Smallest width, in characters, a table column is shrunk to.
-When a table is too wide for the window, its columns are narrowed to fit; once a
-column reaches this width it is not narrowed further.  Cells whose content still
-does not fit are wrapped onto multiple lines instead (see
+  "Preferred smallest width, in characters, for a table column.
+When a table is too wide for the window, its columns are narrowed to fit, down
+to this width.  Cells whose content does not fit wrap onto multiple lines (see
 `markdown-modern-render--table-format-row').  A column whose natural content is
-already narrower than this keeps its natural width.  If the table still does
-not fit at this width, as in a narrow window, columns go down to their widest
-character."
+narrower keeps its natural width.  When even that is too wide, as in a narrow
+window, every column can go down to its widest character."
   :type 'integer
   :group 'markdown-modern)
 
@@ -1635,24 +1633,59 @@ width calculation and the row formatter so they always agree."
   "Approximate on-screen pixel width of one fixed-pitch table character.
 Measure it in WINDOW, by default a window that shows the current buffer.
 Used only to size tables to the window (see
-`markdown-modern-render--table-display-width').  `window-font-width' reports the
-nominal width and ignores a `text-scale-mode' zoom, so multiply by the
-text-scale factor.  This rounds up (so the table is sized a touch narrow),
-which is the safe direction: it never wraps.  Falls back to the frame's
-character width when no window/font info is available."
-  (let ((base (or (ignore-errors
-                    (window-font-width (or window (get-buffer-window (current-buffer)))
-                                       'markdown-modern-table))
-                  (ignore-errors (window-font-width nil 'markdown-modern-table))
-                  (and (fboundp 'frame-char-width) (frame-char-width))
-                  8))
-        (scale (if (and (boundp 'text-scale-mode-amount)
-                        (boundp 'text-scale-mode-step)
-                        (numberp text-scale-mode-amount)
-                        (not (zerop text-scale-mode-amount)))
-                   (expt text-scale-mode-step text-scale-mode-amount)
-                 1)))
-    (max 1 (ceiling (* base scale)))))
+`markdown-modern-render--table-display-width').  A terminal draws every
+character in one column, so there it is 1.  On a graphical display,
+`window-font-width' reports the nominal width and ignores a
+`text-scale-mode' zoom, so multiply by the text-scale factor.  This rounds
+up (so the table is sized a touch narrow), which is the safe direction: it
+never wraps.  Falls back to the frame's character width when no window/font
+info is available."
+  (let ((window (or window (get-buffer-window (current-buffer)))))
+    (if (not (display-graphic-p (if window (window-frame window) (selected-frame))))
+        1
+      (let ((base (or (ignore-errors
+                        (window-font-width window 'markdown-modern-table))
+                      (ignore-errors (window-font-width nil 'markdown-modern-table))
+                      (and (fboundp 'frame-char-width) (frame-char-width))
+                      8))
+            (scale (if (and (boundp 'text-scale-mode-amount)
+                            (boundp 'text-scale-mode-step)
+                            (numberp text-scale-mode-amount)
+                            (not (zerop text-scale-mode-amount)))
+                       (expt text-scale-mode-step text-scale-mode-amount)
+                     1)))
+        (max 1 (ceiling (* base scale)))))))
+
+(defun markdown-modern-render--line-numbers-px (window)
+  "Return the pixel width WINDOW's line numbers can take, or 0 without them.
+Emacs sizes line numbers by the largest one in view, so they grow by a
+column when the window scrolls past line 99.  Text and tables fitted to the
+rest of the window would then wrap, so allow for the largest line number in
+the buffer instead.  Call it with WINDOW's buffer current."
+  (if (not display-line-numbers)
+      0
+    (let* ((largest (max (+ (line-number-at-pos (point-max) display-line-numbers-widen)
+                            (max 0 display-line-numbers-offset))
+                         ;; Relative numbers go up to the window height.
+                         (window-body-height window)))
+           ;; The digits, and a column of padding on each side.
+           (columns (+ 2 (max (length (number-to-string largest))
+                              (if (natnump display-line-numbers-width)
+                                  display-line-numbers-width
+                                0)))))
+      (if (not (display-graphic-p (window-frame window)))
+          columns
+        ;; Measure the numbers in view, in their font, and scale that to the
+        ;; columns the largest one needs.
+        (let* ((shown (if (eq window (selected-window))
+                          (cons (line-number-display-width)
+                                (line-number-display-width t))
+                        (with-selected-window window
+                          (cons (line-number-display-width)
+                                (line-number-display-width t))))))
+          (if (> (cdr shown) 0)
+              (ceiling (* (cdr shown) columns) (+ 2 (car shown)))
+            (* columns (frame-char-width (window-frame window)))))))))
 
 (defvar-local markdown-modern-render--table-display-width nil
   "The table width, in columns, that tables in this buffer were drawn for.
@@ -1665,10 +1698,7 @@ of a table character, so it holds under `variable-pitch-mode' too, where the
 table font differs from the buffer's.  Room is kept for the left-margin
 `line-prefix' that tables inherit, and one column on the right edge."
   (let* ((char-px (markdown-modern-render--table-char-pixel-width window))
-         (numbers-px
-          (cond ((not display-line-numbers) 0)
-                ((eq window (selected-window)) (line-number-display-width t))
-                (t (with-selected-window window (line-number-display-width t)))))
+         (numbers-px (markdown-modern-render--line-numbers-px window))
          (cols (/ (- (window-body-width window t) numbers-px) char-px))
          ;; The table inherits the buffer's left-margin `line-prefix'
          ;; uniformly (so multi-line cells stay aligned), so reserve room
@@ -1682,12 +1712,12 @@ table font differs from the buffer's.  Room is kept for the left-margin
   "Available width for tables, in fixed-pitch character columns.
 Every window that shows the buffer shows the same table overlays, so this is
 the width of the narrowest of them (see
-`markdown-modern-render--table-window-width').  Falls back to 80 when the
-buffer is not displayed."
+`markdown-modern-render--table-window-width'), on any frame.  Falls back to
+80 when the buffer is not displayed."
   (let ((windows (get-buffer-window-list (current-buffer) nil t)))
     (if windows
         (apply #'min (mapcar #'markdown-modern-render--table-window-width windows))
-      (or markdown-modern-table-max-width 80))))
+      80)))
 
 (defun markdown-modern-render--table-column-widths (rows)
   "Calculate per-column character widths from ROWS, fitted to the window.
@@ -1753,11 +1783,45 @@ character capacity (see `markdown-modern-render--table-display-width')."
             (setf (nth best widths) (1- (nth best widths)))))))
     widths))
 
+(defun markdown-modern-render--glyph-start-p (string pos)
+  "Return non-nil if a line may start at POS in STRING.
+It may not start inside a sequence of characters that is drawn as one: a
+zero-width character such as a combining accent, variation selector or
+zero width joiner belongs to the character before it, the character after a
+joiner is part of the same emoji, a skin tone goes with the emoji before
+it, and the second letter of a flag with the first."
+  (let ((char (aref string pos))
+        (before (aref string (1- pos))))
+    (not (or (zerop (char-width char))
+             (= before #x200D)
+             (<= #x1F3FB char #x1F3FF)
+             (and (<= #x1F1E6 char #x1F1FF)
+                  ;; Letters pair up from the first one in a row.
+                  (let ((run 0) (i (1- pos)))
+                    (while (and (>= i 0) (<= #x1F1E6 (aref string i) #x1F1FF))
+                      (setq run (1+ run) i (1- i)))
+                    (cl-oddp run)))))))
+
+(defun markdown-modern-render--wrap-fit (string width)
+  "Return the length of the longest start of STRING that fits in WIDTH columns.
+It ends where a line may start (see `markdown-modern-render--glyph-start-p'),
+and holds at least the first character sequence, even if that is wider."
+  (let ((fit nil) (pos 1) (len (length string)))
+    (while (<= pos len)
+      (when (or (= pos len) (markdown-modern-render--glyph-start-p string pos))
+        (if (or (null fit) (<= (string-width string 0 pos) width))
+            (setq fit pos)
+          (setq pos len)))
+      (setq pos (1+ pos)))
+    fit))
+
 (defun markdown-modern-render--wrap-text (text width)
   "Wrap TEXT to WIDTH screen columns, returning list of lines.
-A wide character, as in Chinese or Japanese, takes two columns.  All returned
-lines are at most WIDTH columns, except a single character wider than WIDTH,
-which is never split.  Forces breaks on long words when no space is found."
+A wide character, as in Chinese or Japanese, takes two columns.  A line never
+breaks inside a sequence of characters drawn as one, such as an emoji with a
+skin tone.  All returned lines are at most WIDTH columns, except a single such
+sequence wider than WIDTH.  Forces breaks on long words when no space is
+found."
   (let ((trimmed (string-trim text)))
     (if (or (zerop (length trimmed)) (<= width 0))
         (list "")
@@ -1765,9 +1829,8 @@ which is never split.  Forces breaks on long words when no space is found."
             (remaining trimmed))
         ;; Keep breaking while remaining text is wider than width
         (while (> (string-width remaining) width)
-          (let* ((chunk (truncate-string-to-width remaining width))
-                 ;; A character wider than WIDTH goes on a line of its own.
-                 (chunk (if (string-empty-p chunk) (substring remaining 0 1) chunk))
+          (let* ((chunk (substring remaining 0
+                                   (markdown-modern-render--wrap-fit remaining width)))
                  (last-space (string-match-p " [^ ]*$" chunk)))
             (if (and last-space (> last-space 0))
                 ;; Break at last space within width
@@ -1983,10 +2046,10 @@ bottom and the dividers between data rows) are drawn as independent overlays
 carrying `before-string'/`after-string' so they survive while an individual row
 is edited.  The row overlapping `markdown-modern--revealed-region' shows as
 its source, to be edited (see `markdown-modern-render--table-row-edit');
-every other row shows the rendered box.  Overlays override
-`line-prefix'/`wrap-prefix' with empty strings: Emacs applies those to every
-visual line, and the buffer-local indent would otherwise push the box past
-the window width and wrap it.
+every other row shows the rendered box.  Overlays keep the buffer's
+`line-prefix'/`wrap-prefix', so every screen line of the box has the same
+left margin; `markdown-modern-render--table-window-width' leaves room for
+it.
 
 On a graphical display the grid is drawn with thin lines instead, see
 `markdown-modern-render--table-create-thin-overlays'."
@@ -2132,7 +2195,7 @@ See `markdown-modern-render--table-create-overlays'."
             ;; of a multi-line cell no matter what the overlay says, so the table
             ;; instead inherits the margin uniformly (first and continuation
             ;; lines alike) and stays internally aligned; the fit budget in
-            ;; `markdown-modern-render--table-display-width' reserves room for it.
+            ;; `markdown-modern-render--table-window-width' reserves room for it.
             (overlay-put ov 'display (propertize formatted 'face face))
             (overlay-put ov 'priority 200)
             (overlay-put ov 'markdown-modern-type 'table))))
