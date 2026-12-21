@@ -26,6 +26,11 @@ Tracked items are possibilities, not delivery commitments.
 
 # Completed enhancements
 
+- Thin, unbroken table grid lines on a graphical display, and the table row
+  you edit shown as its source (2.3.0).
+- Tables that fit the window with wide characters, line numbers and several
+  windows, and borders that line up to the pixel on a graphical display
+  (2.3.0).
 - A reading width: text wraps at 80 columns however wide the window is, and
   paragraphs show their lines as written (2.2.0).
 - `C-c '` edits a copy of a code block in its own buffer, as org-mode does

@@ -3,7 +3,7 @@
 All notable changes to markdown-modern are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [2.3.0] - 2026-12-21
 
 ### Changed
 
@@ -11,6 +11,10 @@ on [Keep a Changelog](https://keepachangelog.com/).
   line was a `│` character, which in many fonts is shorter than the line, so
   it showed as a dashed line. The horizontal lines no longer take a line of
   their own, so tables are shorter. A terminal still draws box characters.
+- The table row you edit shows as its Markdown source across the whole
+  width, on the code block background (the new `markdown-modern-table-edit`
+  face). Before, it was padded to the columns, so a row longer than the
+  window wrapped across them and broke the grid around it.
 - `markdown-modern-table-min-column-width` is now a preferred minimum. When a
   table does not fit at that width, as in a narrow window, its columns get
   narrower, so the box still fits the window.
@@ -27,6 +31,12 @@ on [Keep a Changelog](https://keepachangelog.com/).
   wheel step now moves on to the next source line. Thanks to Hemant Kumar
   ([@gnufied](https://github.com/gnufied)) for the report and the analysis
   ([#19](https://github.com/rjprins/markdown-modern/issues/19)).
+- With `pixel-scroll-precision-mode`, the mouse wheel no longer gets stuck at
+  tables. Scrolling down with `scroll-margin` set could stop at a wrapped
+  table row, and scrolling up stopped below the header.
+- Headings stay drawn after `revert-buffer` or `auto-revert-mode` changes the
+  file. A heading could show as plain text, and the list above it could lose
+  its first bullet.
 - Tables now fit the window in more cases. Before, they grew wider than the
   window and the box broke up. A cell with wide characters, as in Chinese or
   Japanese, now wraps by screen columns, not by characters, and never inside
