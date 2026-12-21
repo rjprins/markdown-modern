@@ -196,6 +196,21 @@
     (should (equal (window-margins) '(2 . 34)))
     (should (= (window-body-width) 44))))
 
+(ert-deftest setup/line-numbers-stay-fixed-pitch ()
+  "Under `variable-pitch-mode', line numbers keep a fixed-pitch font.
+A continuation line has blanks where the digits go.  In a proportional font
+a blank is narrower than a digit, so the line would start further left."
+  (with-temp-buffer
+    (let ((markdown-modern-variable-pitch t))
+      (markdown-modern-mode)
+      (dolist (face '(line-number line-number-current-line))
+        (should (member '(:inherit fixed-pitch)
+                        (cdr (assq face face-remapping-alist)))))
+      (fundamental-mode)
+      (dolist (face '(line-number line-number-current-line))
+        (should-not (member '(:inherit fixed-pitch)
+                            (cdr (assq face face-remapping-alist))))))))
+
 (ert-deftest setup/text-width-counts-line-numbers ()
   "Line numbers come on top of the reading width."
   (markdown-modern-setup-test--with-window 40

@@ -733,6 +733,9 @@ LOOKING-AT are as described there."
         (- (match-end 0) (match-beginning 0))
       1)))
 
+(defvar-local markdown-modern--line-number-remaps nil
+  "Face remappings that keep line numbers fixed-pitch in this buffer.")
+
 (defun markdown-modern--setup-buffer ()
   "Set up the current buffer for markdown-modern-mode."
   (markdown-modern-ts--init)
@@ -755,7 +758,15 @@ LOOKING-AT are as described there."
   (when markdown-modern-visual-line
     (visual-line-mode 1))
   (when markdown-modern-variable-pitch
-    (variable-pitch-mode 1))
+    (variable-pitch-mode 1)
+    ;; Line numbers inherit the default face, which is proportional now.  A
+    ;; continuation line has blanks where the digits go, and a blank is
+    ;; narrower than a digit, so its text would start further left.
+    (setq markdown-modern--line-number-remaps
+          (mapcar (lambda (face)
+                    (face-remap-add-relative face :inherit 'fixed-pitch))
+                  '(line-number line-number-current-line
+                    line-number-major-tick line-number-minor-tick))))
 
   ;; Keep wheel scrolling from sticking on rendered lines.
   (setq-local mwheel-scroll-up-function #'markdown-modern--wheel-up)
@@ -959,6 +970,8 @@ Run after a frame is deleted, which may have held a buffer's narrowest window."
     (visual-line-mode -1))
   (when markdown-modern-variable-pitch
     (variable-pitch-mode -1))
+  (mapc #'face-remap-remove-relative markdown-modern--line-number-remaps)
+  (setq markdown-modern--line-number-remaps nil)
 
   ;; Reset line prefix
   (setq-local line-prefix nil)

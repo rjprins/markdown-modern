@@ -43,6 +43,11 @@ on [Keep a Changelog](https://keepachangelog.com/).
 - A table cell of dashes, such as `---` in a row below the delimiter row,
   keeps its width. Before, its column could be too narrow, and the dashes
   wrapped onto lines of their own.
+- On a graphical display with line numbers on, the second and later lines of
+  a wrapped paragraph or table row no longer start a little left of the first
+  line. Line numbers now use the fixed-pitch font. `variable-pitch-mode` made
+  them proportional, and in such a font the blank on a wrapped line is
+  narrower than a digit.
 
 ## [2.2.0] - 2026-11-16
 
