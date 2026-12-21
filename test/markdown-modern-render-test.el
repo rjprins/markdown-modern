@@ -1316,6 +1316,66 @@ It is not padded to the columns: a long row would wrap across them."
       ;; neither column is narrowed below the configured minimum
       (should (cl-every (lambda (w) (>= w 8)) widths)))))
 
+(ert-deftest render/table-narrow-width-goes-below-minimum ()
+  "Columns go below the preferred minimum when the table can't fit otherwise.
+The box then fits; the cells wrap and nothing is cut off."
+  (let* ((markdown-modern-table-max-width 22)
+         (markdown-modern-table-min-column-width 8)
+         (markdown-modern-table-max-cell-lines nil)
+         (row '("long first heading" "long second heading" "long third heading"))
+         (widths (markdown-modern-render--table-column-widths (list row)))
+         (rendered (markdown-modern-render--table-format-row row widths nil)))
+    (should (cl-every (lambda (w) (< w 8)) widths))
+    (dolist (line (split-string rendered "\n"))
+      (should (<= (string-width line) 22)))
+    (should-not (string-match-p "…" rendered))))
+
+(ert-deftest render/table-wide-characters-wrap-by-columns ()
+  "Cells wrap by screen columns, so wide characters stay inside the box."
+  (let ((markdown-modern-table-max-cell-lines nil))
+    (dolist (content '("日本語の表です" "ab日本語cd" "ééééé"))
+      (let ((lines (markdown-modern-render--table-wrap-cell content 4)))
+        (should (equal (apply #'concat lines) content))
+        (should (cl-every (lambda (line) (<= (string-width line) 4)) lines))))
+    ;; A column is never narrower than its widest character, which stays whole.
+    (let* ((markdown-modern-table-max-width 5)
+           (widths (markdown-modern-render--table-column-widths '(("日本語")))))
+      (should (equal widths '(2)))
+      (should (equal (markdown-modern-render--table-wrap-cell "日本語" 2)
+                     '("日" "本" "語"))))))
+
+(ert-deftest render/table-width-fits-narrowest-window ()
+  "All windows on a buffer share its tables, so tables fit the narrowest one."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (insert "| a | b |\n|---|---|\n| 1 | 2 |\n")
+      (switch-to-buffer (current-buffer))
+      (markdown-modern-mode)
+      (let* ((markdown-modern-table-max-width nil)
+             (left (selected-window))
+             (right (split-window-right 28))
+             (narrow (markdown-modern-render--table-display-width)))
+        (should (< (window-body-width left) (window-body-width right)))
+        (select-window right)
+        (should (= (markdown-modern-render--table-display-width) narrow))))))
+
+(ert-deftest render/table-width-leaves-room-for-line-numbers ()
+  "Line numbers take part of the text area, so tables get that much less."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (insert "| a | b |\n|---|---|\n| 1 | 2 |\n")
+      (switch-to-buffer (current-buffer))
+      (markdown-modern-mode)
+      (let ((markdown-modern-table-max-width nil)
+            (plain (markdown-modern-render--table-display-width)))
+        (display-line-numbers-mode 1)
+        (let ((numbers (ceiling (line-number-display-width 'columns))))
+          (should (> numbers 0))
+          (should (<= (markdown-modern-render--table-display-width)
+                      (- plain numbers))))))))
+
 (ert-deftest render/table-ascii-punctuation-fold ()
   "With ASCII folding on, wide glyphs become ASCII in cells; off keeps them."
   (let ((markdown-modern-table-max-cell-lines nil))

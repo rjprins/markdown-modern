@@ -786,6 +786,12 @@ LOOKING-AT are as described there."
   (add-hook 'window-buffer-change-functions #'markdown-modern--update-text-width nil t)
   ;; Run after the margin is set, which changes the width tables fit.
   (add-hook 'window-size-change-functions #'markdown-modern--refit-tables 90 t)
+  ;; Tables fit the narrowest window on the buffer, which changes when another
+  ;; window starts or stops showing it.  This hook runs then, in every window
+  ;; on that frame that still shows the buffer.
+  (add-hook 'window-configuration-change-hook #'markdown-modern--refit-tables nil t)
+  ;; Line numbers take part of the text area without changing its size.
+  (add-hook 'display-line-numbers-mode-hook #'markdown-modern--on-line-numbers nil t)
   (when markdown-modern-advise-window-splittable-p
     (advice-add 'window-splittable-p :around
                 #'markdown-modern--window-splittable-p))
@@ -889,26 +895,31 @@ There is no margin while lines are truncated, so they scroll at full width."
               (set-window-margins win (car margins) new-right))))))))
 
 (defun markdown-modern--refit-tables (&optional window)
-  "Draw the tables again if WINDOW's size changed the width they fit.
-WINDOW defaults to the selected window.  Tables are drawn to fit the width
-of a window that shows the buffer, so a split or resize can leave them too
-wide or too narrow."
-  (let ((win (or window (selected-window))))
-    (when (window-live-p win)
-      (with-current-buffer (window-buffer win)
-        (when (and (derived-mode-p 'markdown-modern-mode)
-                   markdown-modern--rendering-enabled
-                   markdown-modern-render--table-display-width
-                   (not markdown-modern-table-max-width)
-                   (/= markdown-modern-render--table-display-width
-                       (markdown-modern-render--table-display-width)))
-          (setq markdown-modern-render--table-display-width nil)
-          (jit-lock-refontify))))))
+  "Draw the tables again if WINDOW changed the width they fit.
+WINDOW's buffer is the one whose tables are checked; with no WINDOW, the
+current buffer's.  Tables are drawn to fit the narrowest window that shows
+the buffer, so a split, a resize or another window on the buffer can leave
+them too wide or too narrow."
+  (when (or (null window) (window-live-p window))
+    (with-current-buffer (if window (window-buffer window) (current-buffer))
+      (when (and (derived-mode-p 'markdown-modern-mode)
+                 markdown-modern--rendering-enabled
+                 markdown-modern-render--table-display-width
+                 (not markdown-modern-table-max-width)
+                 (/= markdown-modern-render--table-display-width
+                     (markdown-modern-render--table-display-width)))
+        (setq markdown-modern-render--table-display-width nil)
+        (jit-lock-refontify)))))
 
 (defun markdown-modern--update-text-width-everywhere ()
   "Update the reading width in every window that shows the current buffer."
   (dolist (win (get-buffer-window-list nil nil t))
     (markdown-modern--update-text-width win)))
+
+(defun markdown-modern--on-line-numbers ()
+  "Refit the reading width and tables after line numbers are turned on or off."
+  (markdown-modern--update-text-width-everywhere)
+  (markdown-modern--refit-tables))
 
 (defun markdown-modern--on-text-scale ()
   "Refit the reading width and list marker padding after a text size change."
@@ -926,6 +937,8 @@ wide or too narrow."
   (remove-hook 'window-size-change-functions #'markdown-modern--update-text-width t)
   (remove-hook 'window-buffer-change-functions #'markdown-modern--update-text-width t)
   (remove-hook 'window-size-change-functions #'markdown-modern--refit-tables t)
+  (remove-hook 'window-configuration-change-hook #'markdown-modern--refit-tables t)
+  (remove-hook 'display-line-numbers-mode-hook #'markdown-modern--on-line-numbers t)
 
   ;; Reset state
   (setq markdown-modern--revealed-region nil)

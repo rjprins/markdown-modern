@@ -1572,7 +1572,8 @@ A pipe after an odd number of backslashes is cell text, not a border."
 
 (defcustom markdown-modern-table-max-width nil
   "Maximum total width for rendered tables.
-If nil, automatically uses window width minus margins."
+If nil, tables fit the narrowest window that shows the buffer, less its
+margins and line numbers."
   :type '(choice (const :tag "Auto (window width)" nil)
                  (integer :tag "Fixed width"))
   :group 'markdown-modern)
@@ -1583,7 +1584,9 @@ When a table is too wide for the window, its columns are narrowed to fit; once a
 column reaches this width it is not narrowed further.  Cells whose content still
 does not fit are wrapped onto multiple lines instead (see
 `markdown-modern-render--table-format-row').  A column whose natural content is
-already narrower than this keeps its natural width."
+already narrower than this keeps its natural width.  If the table still does
+not fit at this width, as in a narrow window, columns go down to their widest
+character."
   :type 'integer
   :group 'markdown-modern)
 
@@ -1628,16 +1631,17 @@ width calculation and the row formatter so they always agree."
                    s "")
       s)))
 
-(defun markdown-modern-render--table-char-pixel-width ()
+(defun markdown-modern-render--table-char-pixel-width (&optional window)
   "Approximate on-screen pixel width of one fixed-pitch table character.
+Measure it in WINDOW, by default a window that shows the current buffer.
 Used only to size tables to the window (see
 `markdown-modern-render--table-display-width').  `window-font-width' reports the
 nominal width and ignores a `text-scale-mode' zoom, so multiply by the
-text-scale factor.  This over-estimates the width slightly (so the table is
-sized a touch narrow), which is the safe direction: it never wraps.  Falls back
-to the frame's character width when no window/font info is available."
+text-scale factor.  This rounds up (so the table is sized a touch narrow),
+which is the safe direction: it never wraps.  Falls back to the frame's
+character width when no window/font info is available."
   (let ((base (or (ignore-errors
-                    (window-font-width (get-buffer-window (current-buffer))
+                    (window-font-width (or window (get-buffer-window (current-buffer)))
                                        'markdown-modern-table))
                   (ignore-errors (window-font-width nil 'markdown-modern-table))
                   (and (fboundp 'frame-char-width) (frame-char-width))
@@ -1648,32 +1652,41 @@ to the frame's character width when no window/font info is available."
                         (not (zerop text-scale-mode-amount)))
                    (expt text-scale-mode-step text-scale-mode-amount)
                  1)))
-    (max 1 (round (* base scale)))))
+    (max 1 (ceiling (* base scale)))))
 
 (defvar-local markdown-modern-render--table-display-width nil
   "The table width, in columns, that tables in this buffer were drawn for.
 nil until a table is drawn.  See `markdown-modern-render--table-display-width'.")
 
+(defun markdown-modern-render--table-window-width (window)
+  "Return how many fixed-pitch table columns fit in WINDOW.
+That is WINDOW's text area less its line numbers, divided by the pixel width
+of a table character, so it holds under `variable-pitch-mode' too, where the
+table font differs from the buffer's.  Room is kept for the left-margin
+`line-prefix' that tables inherit, and one column on the right edge."
+  (let* ((char-px (markdown-modern-render--table-char-pixel-width window))
+         (numbers-px
+          (cond ((not display-line-numbers) 0)
+                ((eq window (selected-window)) (line-number-display-width t))
+                (t (with-selected-window window (line-number-display-width t)))))
+         (cols (/ (- (window-body-width window t) numbers-px) char-px))
+         ;; The table inherits the buffer's left-margin `line-prefix'
+         ;; uniformly (so multi-line cells stay aligned), so reserve room
+         ;; for it.  Counting the margin as that many table columns
+         ;; slightly over-reserves (the margin font is usually narrower),
+         ;; which is the safe direction -- the table never wraps.
+         (margin (or (bound-and-true-p markdown-modern-left-margin) 0)))
+    (max 1 (- cols margin 1))))
+
 (defun markdown-modern-render--table-display-width ()
   "Available width for tables, in fixed-pitch character columns.
-Computed from the window's body pixel width divided by the fixed-pitch
-character pixel width, so it is accurate even under `variable-pitch-mode'
-where the table font differs from the buffer's default font.  Table overlays
-override `line-prefix' to \"\", so the table starts at the left text edge and no
-prefix needs subtracting.  Falls back to 80 when the buffer is not displayed."
-  (let ((win (get-buffer-window (current-buffer))))
-    (if win
-        (let* ((char-px (markdown-modern-render--table-char-pixel-width))
-               (body-px (window-body-width win t))
-               (cols (/ body-px (max 1 char-px)))
-               ;; The table inherits the buffer's left-margin `line-prefix'
-               ;; uniformly (so multi-line cells stay aligned), so reserve room
-               ;; for it.  Counting the margin as that many table columns
-               ;; slightly over-reserves (the margin font is usually narrower),
-               ;; which is the safe direction -- the table never wraps.
-               (margin (or (bound-and-true-p markdown-modern-left-margin) 0)))
-          ;; Also leave a one-column safety margin on the right edge.
-          (max 20 (- cols margin 1)))
+Every window that shows the buffer shows the same table overlays, so this is
+the width of the narrowest of them (see
+`markdown-modern-render--table-window-width').  Falls back to 80 when the
+buffer is not displayed."
+  (let ((windows (get-buffer-window-list (current-buffer) nil t)))
+    (if windows
+        (apply #'min (mapcar #'markdown-modern-render--table-window-width windows))
       (or markdown-modern-table-max-width 80))))
 
 (defun markdown-modern-render--table-column-widths (rows)
@@ -1681,14 +1694,18 @@ prefix needs subtracting.  Falls back to 80 when the buffer is not displayed."
 Columns start at their widest cell (natural width).  If the table does not fit
 the available width, the widest columns are narrowed one character at a time
 \(down to `markdown-modern-table-min-column-width', or their natural width if
-that is already smaller) until it fits.  Columns narrower than their content are
-wrapped onto multiple lines by `markdown-modern-render--table-format-row', so
-the table fits the window without eliding content.  The available width is
+that is already smaller) until it fits.  When even that is too wide, columns go
+down to their widest character, which is never split.  Columns narrower than
+their content are wrapped onto multiple lines by
+`markdown-modern-render--table-format-row', so the table fits the window
+without eliding content.  The available width is
 `markdown-modern-table-max-width' when set, otherwise the window's fixed-pitch
 character capacity (see `markdown-modern-render--table-display-width')."
   (let ((widths nil)
+        (minimums nil)
         (num-cols 0))
-    ;; First pass: natural widths (using string-width for display accuracy).
+    ;; First pass: natural widths (using string-width for display accuracy),
+    ;; and the widest character of each column, its narrowest possible width.
     (dolist (row rows)
       (setq num-cols (max num-cols (length row)))
       (let ((col 0))
@@ -1696,26 +1713,33 @@ character capacity (see `markdown-modern-render--table-display-width')."
           (let* ((trimmed (string-trim cell))
                  (is-sep (string-match-p "^[-:|]+$" trimmed))
                  (content (if is-sep "" (markdown-modern-render--table-cell-content cell)))
-                 (cell-width (string-width content)))
+                 (cell-width (string-width content))
+                 (char-width (apply #'max 1 (mapcar #'char-width content))))
             (if (nth col widths)
-                (when (> cell-width (nth col widths))
-                  (setf (nth col widths) cell-width))
-              (setq widths (append widths (list cell-width)))))
+                (setf (nth col widths) (max cell-width (nth col widths))
+                      (nth col minimums) (max char-width (nth col minimums)))
+              (setq widths (append widths (list cell-width))
+                    minimums (append minimums (list char-width)))))
           (setq col (1+ col)))))
     ;; Floor every column at 1 so empty columns are still visible.
     (setq widths (mapcar (lambda (w) (max 1 (or w 1))) widths))
     ;; Narrow the widest columns until the table fits.  Each column's narrowing
     ;; floor is the smaller of its natural width and the configured minimum, so
     ;; short columns keep their natural width and wide columns stop at the
-    ;; minimum (then wrap).
+    ;; minimum (then wrap).  If those floors are too wide for the window, the
+    ;; floor is the column's widest character instead.
     (when (> num-cols 0)
       (let* ((available-total (or markdown-modern-table-max-width
                                   (setq markdown-modern-render--table-display-width
                                         (markdown-modern-render--table-display-width))))
              (border-overhead (+ 1 num-cols (* 2 num-cols)))
              (available (max num-cols (- available-total border-overhead)))
-             (floors (mapcar (lambda (w) (min w markdown-modern-table-min-column-width))
-                             widths)))
+             (floors (cl-mapcar
+                      (lambda (w m)
+                        (max m (min w markdown-modern-table-min-column-width)))
+                      widths minimums)))
+        (when (> (apply #'+ floors) available)
+          (setq floors minimums))
         (while (and (> (apply #'+ widths) available)
                     ;; stop when every column has hit its floor
                     (cl-some (lambda (i) (> (nth i widths) (nth i floors)))
@@ -1730,26 +1754,29 @@ character capacity (see `markdown-modern-render--table-display-width')."
     widths))
 
 (defun markdown-modern-render--wrap-text (text width)
-  "Wrap TEXT to WIDTH, returning list of lines.
-Guarantees all returned lines are at most WIDTH characters.
-Forces breaks on long words when no space is found."
+  "Wrap TEXT to WIDTH screen columns, returning list of lines.
+A wide character, as in Chinese or Japanese, takes two columns.  All returned
+lines are at most WIDTH columns, except a single character wider than WIDTH,
+which is never split.  Forces breaks on long words when no space is found."
   (let ((trimmed (string-trim text)))
     (if (or (zerop (length trimmed)) (<= width 0))
         (list "")
       (let ((lines nil)
             (remaining trimmed))
-        ;; Keep breaking while remaining text is longer than width
-        (while (> (length remaining) width)
-          (let* ((chunk (substring remaining 0 width))
+        ;; Keep breaking while remaining text is wider than width
+        (while (> (string-width remaining) width)
+          (let* ((chunk (truncate-string-to-width remaining width))
+                 ;; A character wider than WIDTH goes on a line of its own.
+                 (chunk (if (string-empty-p chunk) (substring remaining 0 1) chunk))
                  (last-space (string-match-p " [^ ]*$" chunk)))
             (if (and last-space (> last-space 0))
                 ;; Break at last space within width
                 (progn
                   (push (substring remaining 0 last-space) lines)
                   (setq remaining (string-trim-left (substring remaining last-space))))
-              ;; No space in chunk - force break at exactly width
+              ;; No space in chunk - force break after its last character
               (push chunk lines)
-              (setq remaining (string-trim-left (substring remaining width))))))
+              (setq remaining (string-trim-left (substring remaining (length chunk)))))))
         ;; Add final piece (guaranteed <= width)
         (when (> (length remaining) 0)
           (push remaining lines))

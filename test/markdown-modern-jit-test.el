@@ -176,6 +176,56 @@ in a tall row it scrolled the window back, so the scroll stayed there."
       (markdown-modern--refit-tables)
       (should-not (get-text-property 1 'fontified)))))
 
+(ert-deftest jit/narrower-window-on-buffer-refits-tables ()
+  "Showing the buffer in a narrower window draws its tables again."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (insert "| a | b |\n|---|---|\n| 1 | 2 |\n\ntext\n")
+      (let* ((buffer (current-buffer))
+             (narrow (selected-window))
+             (wide (split-window-right 28)))
+        (select-window wide)
+        (switch-to-buffer buffer)
+        (markdown-modern-mode)
+        (jit-lock-fontify-now)
+        (should (get-text-property 1 'fontified))
+        (set-window-buffer narrow buffer)
+        (run-hooks 'window-configuration-change-hook)
+        (should-not (get-text-property 1 'fontified))))))
+
+(ert-deftest jit/narrow-window-leaving-buffer-refits-tables ()
+  "When the narrowest window shows another buffer, tables widen again."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (insert "| a | b |\n|---|---|\n| 1 | 2 |\n\ntext\n")
+      (let* ((buffer (current-buffer))
+             (narrow (selected-window))
+             (wide (split-window-right 28)))
+        (set-window-buffer narrow buffer)
+        (set-window-buffer wide buffer)
+        (select-window wide)
+        (markdown-modern-mode)
+        (jit-lock-fontify-now)
+        (should (get-text-property 1 'fontified))
+        (set-window-buffer narrow (get-buffer-create "*Messages*"))
+        (run-hooks 'window-configuration-change-hook)
+        (should-not (get-text-property 1 'fontified))))))
+
+(ert-deftest jit/line-numbers-refit-tables ()
+  "Turning on line numbers draws tables again, in the width that is left."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (insert "| a | b |\n|---|---|\n| 1 | 2 |\n\ntext\n")
+      (switch-to-buffer (current-buffer))
+      (markdown-modern-mode)
+      (jit-lock-fontify-now)
+      (should (get-text-property 1 'fontified))
+      (display-line-numbers-mode 1)
+      (should-not (get-text-property 1 'fontified)))))
+
 ;;; Block-level region extension
 
 (ert-deftest jit/extend-region-covers-fenced-block ()

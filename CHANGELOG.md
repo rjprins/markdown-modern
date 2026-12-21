@@ -24,6 +24,14 @@ on [Keep a Changelog](https://keepachangelog.com/).
   wheel step now moves on to the next source line. Thanks to Hemant Kumar
   ([@gnufied](https://github.com/gnufied)) for the report and the analysis
   ([#19](https://github.com/rjprins/markdown-modern/issues/19)).
+- Tables now fit the window in four more cases. Before, they grew wider than
+  the window and the box broke up. A cell with wide characters, as in Chinese
+  or Japanese, now wraps by screen columns, not by characters. In a narrow
+  window, columns can go below `markdown-modern-table-min-column-width`. With
+  line numbers on, tables leave room for them. When the buffer shows in more
+  than one window, tables fit the narrowest one. They widen again when that
+  window closes or shows another buffer. Thanks to Samuel Michael Vanie
+  ([@SamuelVanie](https://github.com/SamuelVanie)) for these fixes.
 
 ## [2.2.0] - 2026-11-16
 
