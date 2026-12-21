@@ -1719,6 +1719,15 @@ the width of the narrowest of them (see
         (apply #'min (mapcar #'markdown-modern-render--table-window-width windows))
       80)))
 
+(defun markdown-modern-render--table-delimiter-cells-p (cells)
+  "Return non-nil if CELLS are those of a delimiter row, like `| --- | :-: |'.
+That is the same test as the one on the row's line in
+`markdown-modern-render--table': only dashes, colons and spaces, and at
+least one dash."
+  (and cells
+       (cl-every (lambda (cell) (string-match-p "\\`[-: \t]*\\'" cell)) cells)
+       (cl-some (lambda (cell) (string-search "-" cell)) cells)))
+
 (defun markdown-modern-render--table-column-widths (rows)
   "Calculate per-column character widths from ROWS, fitted to the window.
 Columns start at their widest cell (natural width).  If the table does not fit
@@ -1738,11 +1747,10 @@ character capacity (see `markdown-modern-render--table-display-width')."
     ;; and the widest character of each column, its narrowest possible width.
     (dolist (row rows)
       (setq num-cols (max num-cols (length row)))
-      (let ((col 0))
+      (let ((col 0)
+            (is-sep (markdown-modern-render--table-delimiter-cells-p row)))
         (dolist (cell row)
-          (let* ((trimmed (string-trim cell))
-                 (is-sep (string-match-p "^[-:|]+$" trimmed))
-                 (content (if is-sep "" (markdown-modern-render--table-cell-content cell)))
+          (let* ((content (if is-sep "" (markdown-modern-render--table-cell-content cell)))
                  (cell-width (string-width content))
                  (char-width (apply #'max 1 (mapcar #'char-width content))))
             (if (nth col widths)

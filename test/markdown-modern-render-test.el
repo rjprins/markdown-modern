@@ -1366,6 +1366,13 @@ joined by a zero width joiner, and the two letters of a flag."
         (when (string-prefix-p "🇳" content)
           (should (equal lines '("🇳🇱" "🇳🇱"))))))))
 
+(ert-deftest render/table-dash-cell-in-data-row-keeps-width ()
+  "Only the delimiter row is drawn as a line; a cell of dashes elsewhere is text."
+  (let ((markdown-modern-table-max-width 80))
+    (should (equal (markdown-modern-render--table-column-widths
+                    '(("a" "b") ("---" "---") ("x" "---")))
+                   '(1 3)))))
+
 (ert-deftest render/table-width-fits-narrowest-window ()
   "All windows on a buffer share its tables, so tables fit the narrowest one."
   (save-window-excursion

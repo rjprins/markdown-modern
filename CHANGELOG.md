@@ -40,6 +40,9 @@ on [Keep a Changelog](https://keepachangelog.com/).
   there.
 - Turning line numbers on or off keeps the reading width. Before, the text
   lost the width of the line numbers until the window changed size.
+- A table cell of dashes, such as `---` in a row below the delimiter row,
+  keeps its width. Before, its column could be too narrow, and the dashes
+  wrapped onto lines of their own.
 
 ## [2.2.0] - 2026-11-16
 
