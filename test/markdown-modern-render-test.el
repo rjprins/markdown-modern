@@ -1373,6 +1373,106 @@ joined by a zero width joiner, and the two letters of a flag."
                     '(("a" "b") ("---" "---") ("x" "---")))
                    '(1 3)))))
 
+(defun markdown-modern-render-test--fake-px (string face)
+  "Return a made-up pixel width of STRING in FACE.
+That is 8 per ASCII character and 17 per other one, so wide characters are
+a pixel wider than two columns, as in many fonts.  A blank in the narrow
+face of `markdown-modern-render--table-thin-blank-face' is 1."
+  (if (and (consp face) (plist-get (cddr face) :height))
+      (length string)
+    (apply #'+ (mapcar (lambda (char) (if (< char 128) 8 17)) string))))
+
+(defun markdown-modern-render-test--line-px (line)
+  "Return the made-up pixel width of a rendered table LINE."
+  (let ((px 0))
+    (dotimes (i (length line))
+      (setq px (+ px (if (equal (get-text-property i 'face line)
+                                markdown-modern-render--table-thin-blank-face)
+                         1
+                       (markdown-modern-render-test--fake-px
+                        (string (aref line i)) nil)))))
+    px))
+
+(defmacro markdown-modern-render-test--with-fake-px (&rest body)
+  "Run BODY with table text measured by `markdown-modern-render-test--fake-px'."
+  (declare (indent 0))
+  `(cl-letf (((symbol-function 'markdown-modern-render--table-measure-strings)
+              (lambda (strings face)
+                (mapcar (lambda (s) (markdown-modern-render-test--fake-px s face))
+                        strings))))
+     ,@body))
+
+(ert-deftest render/table-pixel-columns-fit-widest-glyphs ()
+  "A column is as wide in pixels as its widest cell line, or its width in
+characters, whichever is more.  Both count the space on either side."
+  (markdown-modern-render-test--with-fake-px
+    (let* ((rows '(("名前" "説明" "x") ("---" "---" "---")
+                   ("表示" "日本語の文章" "表") ("ab" "c" "yz")))
+           (row-info '((1 2 nil t) (3 4 t nil) (5 6 nil nil) (7 8 nil nil)))
+           (layout (markdown-modern-render--table-pixel-layout
+                    rows row-info '(4 12 3))))
+      ;; Two wide characters and two spaces, against six ASCII columns.
+      (should (= (nth 0 (plist-get layout :columns)) (+ (* 2 17) 16)))
+      ;; Six wide characters, against fourteen ASCII columns.
+      (should (= (nth 1 (plist-get layout :columns)) (+ (* 6 17) 16)))
+      ;; Five ASCII columns (3 and two spaces) beat one wide character.
+      (should (= (nth 2 (plist-get layout :columns)) (* 5 8)))
+      (should (= (funcall (plist-get layout :cell-px) "ab" nil) (* 4 8)))
+      (should (= (funcall (plist-get layout :cell-px) "名前" t) (+ (* 2 17) 16))))))
+
+(ert-deftest render/table-pixel-gaps-line-up-every-line ()
+  "With a pixel layout, every screen line of every row is equally wide."
+  (markdown-modern-render-test--with-fake-px
+    (let* ((markdown-modern-table-max-cell-lines nil)
+           (rows '(("名前" "説明") ("---" "---")
+                   ("表示" "日本語の文章が長いときは折り返します") ("ab" "plain text")))
+           (row-info '((1 2 nil t) (3 4 t nil) (5 6 nil nil) (7 8 nil nil)))
+           (widths '(4 12))
+           (layout (markdown-modern-render--table-pixel-layout rows row-info widths))
+           (all-px nil))
+      (cl-loop for cells in rows
+               for info in row-info
+               unless (nth 2 info)
+               do (let* ((is-hdr (nth 3 info))
+                         (row (markdown-modern-render--table-format-row
+                               cells widths nil "|"
+                               (append (list :header is-hdr) layout))))
+                    (dolist (line (split-string row "\n"))
+                      (push (markdown-modern-render-test--line-px line) all-px))))
+      (should (> (length all-px) 4))
+      (should (= (length (delete-dups all-px)) 1)))))
+
+(ert-deftest render/table-rows-line-up-in-pixels ()
+  "On a graphical display, every screen line of a table is as wide.
+Chinese and Japanese text, emoji and fallback arrows are measured, so the
+borders after them line up with the rest of the box."
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (with-temp-buffer
+      (insert "| 項目 | 説明 |\n|---|---|\n"
+              "| 表示 | 日本語の文章が長いときは、セルの中で折り返して表示します。 |\n"
+              "| — → | ⚠️ 👍🏽 ok |\n\ntext\n")
+      (switch-to-buffer (current-buffer))
+      (markdown-modern-mode)
+      ;; Narrow enough that the long cell wraps, whatever the frame size.
+      (setq-local markdown-modern-table-max-width 40)
+      (goto-char (point-max))
+      (jit-lock-fontify-now)
+      (let ((remapping face-remapping-alist)
+            (widths nil))
+        (dolist (ov (overlays-in (point-min) (point-max)))
+          (let ((shown (overlay-get ov 'display)))
+            (when (and (eq (overlay-get ov 'markdown-modern-type) 'table)
+                       (stringp shown))
+              (dolist (line (split-string shown "\n"))
+                (push (with-temp-buffer
+                        (setq-local face-remapping-alist remapping)
+                        (insert line)
+                        (car (buffer-text-pixel-size nil nil t)))
+                      widths)))))
+        (should (> (length widths) 3))
+        (should (<= (- (apply #'max widths) (apply #'min widths)) 1))))))
+
 (ert-deftest render/table-width-fits-narrowest-window ()
   "All windows on a buffer share its tables, so tables fit the narrowest one."
   (save-window-excursion

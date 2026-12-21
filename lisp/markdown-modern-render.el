@@ -1599,11 +1599,12 @@ content beyond that many lines is truncated and the last line ends with `…'."
 (defcustom markdown-modern-table-ascii-punctuation nil
   "When non-nil, fold wide punctuation glyphs to ASCII inside table cells.
 Some fonts draw glyphs such as the em-dash from a proportional fallback font
-that is wider than one monospace cell; since the box layout assumes one cell per
-character, that misaligns the column borders.  Enabling this substitutes those
-glyphs with ASCII equivalents from `markdown-modern-table-glyph-substitutions'
-for the rendered table only -- the buffer text, the row you are editing, and
-prose elsewhere are untouched."
+that is wider than one monospace cell.  In a terminal, where the box layout
+assumes one cell per character, that misaligns the column borders.  A
+graphical display measures such text and lines the borders up by itself.
+Enabling this substitutes those glyphs with ASCII equivalents from
+`markdown-modern-table-glyph-substitutions' for the rendered table only --
+the buffer text, the row you are editing, and prose elsewhere are untouched."
   :type 'boolean
   :group 'markdown-modern)
 
@@ -1882,13 +1883,147 @@ lines is dropped and the last kept line is truncated to end with `…'."
           kept)
       lines)))
 
+(defun markdown-modern-render--table-row-lines (cells widths)
+  "Return the lines of each of CELLS, wrapped to its column in WIDTHS.
+The value has a list of lines for each column."
+  (let ((col 0) (acc nil))
+    (dotimes (_ (length widths))
+      (let* ((width (or (nth col widths) 15))
+             (content (markdown-modern-render--table-cell-content
+                       (or (nth col cells) ""))))
+        (push (markdown-modern-render--table-wrap-cell content width) acc))
+      (setq col (1+ col)))
+    (nreverse acc)))
+
+(defconst markdown-modern-render--table-thin-blank-face '(:height 0.1)
+  "Face of the narrow blanks that pad table cells to the pixel.
+At a tenth of the table font, a blank is about one pixel wide.")
+
+(defun markdown-modern-render--table-measure-strings (strings face)
+  "Return the pixel width of each of STRINGS, drawn in FACE.
+Measure what redisplay draws, with the buffer's face remapping, so a text
+scale and the fallback fonts of Chinese, Japanese and emoji count."
+  (let ((remapping face-remapping-alist))
+    (with-temp-buffer
+      (setq-local face-remapping-alist remapping
+                  display-line-numbers nil
+                  line-prefix nil
+                  wrap-prefix nil)
+      (mapcar (lambda (string)
+                (erase-buffer)
+                (insert (propertize string 'face face))
+                (car (buffer-text-pixel-size nil nil t)))
+              strings))))
+
+(defun markdown-modern-render--table-pixel-layout (rows row-info widths)
+  "Return the pixel widths of the columns of a table on a graphical display.
+ROWS, ROW-INFO and WIDTHS are as for
+`markdown-modern-render--table-create-overlays'.  A glyph of Chinese,
+Japanese or an emoji is often not exactly two columns of the table font
+wide, so padding cells with blanks leaves the lines of the box ragged.
+
+The value is a plist.  :columns lists the width of each column in pixels,
+including the blank on either side of the text.  That is its widest line,
+or WIDTHS in characters if that is more.  :cell-px is a function of a cell
+line and whether it is in the header row, and returns the same width for
+that line.  :gap is a function of a number of pixels and whether it is in
+the header row, and returns blanks that wide (see
+`markdown-modern-render--table-pixel-gap').  :row-lines holds for each row
+of ROWS nil for the delimiter row, or a cons of whether it is the header and
+its lines (see `markdown-modern-render--table-row-lines'), so a row need not
+be wrapped again.  Only lines with text other than ASCII are measured; the
+others are counted in characters."
+  (let ((faces '((nil . markdown-modern-table) (t . markdown-modern-table-header)))
+        ;; For each row, whether it is the header, and its wrapped lines.
+        (row-lines (make-vector (length rows) nil))
+        ;; For the header and the other rows, the width of each line measured.
+        (measured (list (cons nil (make-hash-table :test #'equal))
+                        (cons t (make-hash-table :test #'equal))))
+        (char-px nil)
+        (thin-px nil))
+    ;; Wrap every row as it will be drawn.
+    (cl-loop for cells in rows
+             for info in row-info
+             for i from 0
+             unless (nth 2 info)
+             do (aset row-lines i
+                      (cons (and (nth 3 info) t)
+                            (markdown-modern-render--table-row-lines cells widths))))
+    ;; Measure the lines with text other than ASCII, in the face of their row.
+    (pcase-dolist (`(,header . ,face) faces)
+      (let ((table (cdr (assq header measured)))
+            (lines nil))
+        (cl-loop for entry across row-lines
+                 when (and entry (eq (car entry) header))
+                 do (dolist (column (cdr entry))
+                      (dolist (line column)
+                        (when (string-match-p "[^[:ascii:]]" line)
+                          (puthash line 0 table)))))
+        (maphash (lambda (line _) (push line lines)) table)
+        (let ((px (markdown-modern-render--table-measure-strings
+                   (cons "0" lines) face)))
+          (push (cons header (car px)) char-px)
+          (cl-loop for line in lines
+                   for width in (cdr px)
+                   do (puthash line width table)))
+        (push (cons header
+                    (car (markdown-modern-render--table-measure-strings
+                          '(" ") `(:inherit ,face
+                                   ,@markdown-modern-render--table-thin-blank-face))))
+              thin-px)))
+    (let* ((cell-px
+            (lambda (line header)
+              (let* ((header (and header t))
+                     (one (cdr (assq header char-px))))
+                (+ (* 2 one)
+                   (or (gethash line (cdr (assq header measured)))
+                       (* (string-width line) one))))))
+           (widest-char (apply #'max (mapcar #'cdr char-px)))
+           (columns (vconcat (mapcar (lambda (width) (* (+ width 2) widest-char))
+                                     widths))))
+      (cl-loop for entry across row-lines
+               when entry
+               do (cl-loop for column in (cdr entry)
+                           for col from 0
+                           do (dolist (line column)
+                                (aset columns col
+                                      (max (aref columns col)
+                                           (funcall cell-px line (car entry)))))))
+      (list :columns (append columns nil)
+            :cell-px cell-px
+            :row-lines row-lines
+            :gap (lambda (px header)
+                   (let ((header (and header t)))
+                     (markdown-modern-render--table-pixel-gap
+                      px (cdr (assq header char-px))
+                      (cdr (assq header thin-px)))))))))
+
+(defun markdown-modern-render--table-pixel-gap (px char-px thin-px)
+  "Return blanks that are PX pixels wide, or as close as they can get.
+A blank in the table font is CHAR-PX pixels wide, and a narrow one (see
+`markdown-modern-render--table-thin-blank-face') THIN-PX.  A row is drawn
+as a `display' string, and Emacs ignores a `display' property inside one,
+so a blank with a width in pixels is not possible there."
+  (if (<= px 0)
+      ""
+    (let* ((wide (/ px char-px))
+           (thin (round (- px (* wide char-px)) (max 1 thin-px))))
+      (concat (make-string wide ?\s)
+              (propertize (make-string thin ?\s)
+                          'face markdown-modern-render--table-thin-blank-face)))))
+
 (defun markdown-modern-render--table-format-row (cells widths is-separator
-                                                      &optional vertical)
+                                                      &optional vertical pixel)
   "Format CELLS with WIDTHS.  Return a (possibly multi-line) string block.
 IS-SEPARATOR non-nil formats the `├─┼─┤' separator row.  For data rows, each
 cell is wrapped to its column width and the row is as tall as the cell needing
 the most lines; shorter cells are padded with blanks so the box stays aligned.
-VERTICAL is the string drawn between cells, `│' by default."
+VERTICAL is the string drawn between cells, `│' by default.
+
+PIXEL, on a graphical display, pads in pixels instead.  It is the plist
+that `markdown-modern-render--table-pixel-layout' returns, with :header
+added, non-nil for a header row, and :lines, the row's wrapped lines if
+they are known already."
   (let ((num-cols (length widths))
         (vertical (or vertical "│")))
     (if is-separator
@@ -1896,15 +2031,8 @@ VERTICAL is the string drawn between cells, `│' by default."
         (concat "├" (mapconcat (lambda (w) (make-string (+ w 2) ?─)) widths "┼") "┤")
       ;; Data row - wrap each cell to its column width, then lay the wrapped
       ;; lines out side by side.
-      (let* ((cell-lines
-              (let ((col 0) (acc nil))
-                (dotimes (_ num-cols)
-                  (let* ((width (or (nth col widths) 15))
-                         (content (markdown-modern-render--table-cell-content
-                                   (or (nth col cells) ""))))
-                    (push (markdown-modern-render--table-wrap-cell content width) acc))
-                  (setq col (1+ col)))
-                (nreverse acc)))
+      (let* ((cell-lines (or (plist-get pixel :lines)
+                             (markdown-modern-render--table-row-lines cells widths)))
              (height (apply #'max 1 (mapcar #'length cell-lines)))
              (out nil))
         (dotimes (k height)
@@ -1912,8 +2040,15 @@ VERTICAL is the string drawn between cells, `│' by default."
             (dotimes (col num-cols)
               (let* ((width (or (nth col widths) 15))
                      (line (or (nth k (nth col cell-lines)) ""))
-                     (pad (max 0 (- width (string-width line)))))
-                (push (concat " " line (make-string pad ?\s) " ") parts)))
+                     (pad (if pixel
+                              (let ((header (plist-get pixel :header)))
+                                (funcall (plist-get pixel :gap)
+                                         (- (nth col (plist-get pixel :columns))
+                                            (funcall (plist-get pixel :cell-px)
+                                                     line header))
+                                         header))
+                            (make-string (max 0 (- width (string-width line))) ?\s))))
+                (push (concat " " line pad " ") parts)))
             (push (concat vertical (mapconcat #'identity (nreverse parts) vertical)
                           vertical)
                   out)))
@@ -2077,6 +2212,7 @@ it can be reached and changed.  The row being edited has no lines, so the
 row above it draws an underline too."
   (let* ((thin (markdown-modern-render--table-thin-lines))
          (vertical (plist-get thin :vertical))
+         (layout (markdown-modern-render--table-pixel-layout rows row-info widths))
          (reveal markdown-modern--revealed-region)
          (active-of (lambda (info)
                       (and reveal
@@ -2128,7 +2264,11 @@ row above it draws an underline too."
          (t
           (let* ((shown (copy-sequence
                          (markdown-modern-render--table-format-row
-                          cells widths nil vertical)))
+                          cells widths nil vertical
+                          (append (list :header is-hdr
+                                        :lines (cdr (aref (plist-get layout :row-lines)
+                                                          row-idx)))
+                                  layout))))
                  (len (length shown))
                  (first-end (or (string-search "\n" shown) len))
                  (last-start (let ((i (seq-position (reverse shown) ?\n)))

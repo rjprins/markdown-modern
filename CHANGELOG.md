@@ -40,6 +40,11 @@ on [Keep a Changelog](https://keepachangelog.com/).
   there.
 - Turning line numbers on or off keeps the reading width. Before, the text
   lost the width of the line numbers until the window changed size.
+- On a graphical display, table borders line up on rows with Chinese or
+  Japanese text, emoji, or dashes and arrows from a fallback font. Their
+  glyphs are often not exactly one or two columns of the table font wide,
+  so padding a cell with blanks left the borders ragged. The blanks after a
+  cell's text now make up its width to the pixel. A terminal is unchanged.
 - A table cell of dashes, such as `---` in a row below the delimiter row,
   keeps its width. Before, its column could be too narrow, and the dashes
   wrapped onto lines of their own.
