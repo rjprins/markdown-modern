@@ -118,7 +118,8 @@ Or activate manually with `M-x markdown-modern-mode` in any markdown buffer.
 
 After installing the package, run `M-x markdown-modern-install-grammars` once.
 It installs missing `markdown` and `markdown-inline` grammars and keeps any
-already installed ones. The installer needs Git and a C compiler, and your
+already installed ones that work, replacing an incompatible grammar of the same
+name, such as an older tree-sitter-markdown. The installer needs Git and a C compiler, and your
 Emacs build must include Tree-sitter support.
 
 On Windows, GNU's Emacs build includes Tree-sitter but no C compiler. Install
