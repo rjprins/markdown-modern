@@ -60,6 +60,67 @@
       (should (memq 'markdown available))
       (should (memq 'markdown-inline available)))))
 
+(defun markdown-modern-setup-test--rejecting-compile (bad)
+  "Return a `treesit-query-compile' stand-in that rejects languages in BAD.
+BAD is a symbol holding a list, so a test can change it after installing."
+  (let ((compile (symbol-function 'treesit-query-compile)))
+    (lambda (language query &rest args)
+      (if (memq language (symbol-value bad))
+          (signal 'treesit-query-error (list "Node type error at" 1 "" ""))
+        (apply compile language query args)))))
+
+(defvar markdown-modern-setup-test--bad nil
+  "Languages whose grammar the current test treats as incompatible.")
+
+(ert-deftest setup/incompatible-grammar-reports-install-command ()
+  "A grammar without the needed node types fails before rendering setup."
+  (with-temp-buffer
+    (insert "Some text\n")
+    (let ((markdown-modern-setup-test--bad '(markdown)))
+      (cl-letf (((symbol-function 'treesit-query-compile)
+                 (markdown-modern-setup-test--rejecting-compile
+                  'markdown-modern-setup-test--bad)))
+        (let ((err (should-error (markdown-modern-mode) :type 'user-error)))
+          (should (string-match-p "Incompatible.*markdown"
+                                  (error-message-string err)))
+          (should-not (string-match-p "markdown-inline"
+                                      (error-message-string err)))
+          (should (string-match-p "markdown-modern-install-grammars"
+                                  (error-message-string err))))))
+    (should-not markdown-modern-ts--parser)
+    (should-not (memq #'markdown-modern--jit-fontify jit-lock-functions))))
+
+(ert-deftest setup/install-replaces-incompatible-grammar ()
+  "The installer rebuilds an installed grammar that lacks needed node types."
+  (let ((markdown-modern-setup-test--bad '(markdown)) installed)
+    (cl-letf (((symbol-function 'treesit-language-available-p)
+               (lambda (&rest _) t))
+              ((symbol-function 'treesit-query-compile)
+               (markdown-modern-setup-test--rejecting-compile
+                'markdown-modern-setup-test--bad))
+              ((symbol-function 'treesit-install-language-grammar)
+               (lambda (language &rest _)
+                 (push language installed)
+                 (setq markdown-modern-setup-test--bad
+                       (delq language markdown-modern-setup-test--bad)))))
+      (markdown-modern-install-grammars)
+      (should (equal installed '(markdown))))))
+
+(ert-deftest setup/install-reports-grammar-still-incompatible ()
+  "An install that leaves an incompatible grammar loaded is an error."
+  (let ((markdown-modern-setup-test--bad '(markdown)))
+    (cl-letf (((symbol-function 'treesit-language-available-p)
+               (lambda (&rest _) t))
+              ((symbol-function 'treesit-query-compile)
+               (markdown-modern-setup-test--rejecting-compile
+                'markdown-modern-setup-test--bad))
+              ((symbol-function 'treesit-install-language-grammar)
+               #'ignore))
+      (let ((err (should-error (markdown-modern-install-grammars)
+                               :type 'user-error)))
+        (should (string-match-p "still incompatible.*markdown"
+                                (error-message-string err)))))))
+
 (ert-deftest setup/installation-error-keeps-diagnostic ()
   "A grammar build error reaches the user instead of selecting another parser."
   (cl-letf (((symbol-function 'treesit-language-available-p)

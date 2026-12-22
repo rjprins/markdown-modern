@@ -3,6 +3,16 @@
 All notable changes to markdown-modern are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- `markdown-modern-install-grammars` replaces an installed grammar that lacks
+  the node types markdown-modern needs, such as ikatyang's older
+  tree-sitter-markdown, which has no `list` or `pipe_table`. It kept such a
+  grammar before, and every redisplay then failed with a `treesit-query-error`.
+  The mode now refuses to start with that grammar and names the command.
+
 ## [2.3.0] - 2026-12-21
 
 ### Changed

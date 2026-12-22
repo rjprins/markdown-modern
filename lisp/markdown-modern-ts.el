@@ -68,6 +68,28 @@ Indirect buffers can inherit parser references from their source buffer.")
                         "tree-sitter-markdown-inline/src")))
   "Tree-sitter grammar sources for markdown.")
 
+;; A different grammar can be installed under the same language name, such as
+;; ikatyang's older tree-sitter-markdown, which has `tight_list' and
+;; `loose_list' instead of `list' and no `pipe_table'.  Emacs compiles queries
+;; lazily, so such a grammar only fails later, during redisplay.
+(defconst markdown-modern-ts--grammar-probes
+  '((markdown . [(atx_heading) (list) (list_item) (fenced_code_block)
+                 (info_string) (pipe_table) (pipe_table_row)])
+    (markdown-inline . [(emphasis) (strong_emphasis) (strikethrough)
+                        (code_span) (inline_link)]))
+  "Node types each Markdown grammar must have for markdown-modern.")
+
+(defun markdown-modern-ts--grammar-compatible-p (language)
+  "Return non-nil if the installed LANGUAGE grammar has the needed node types."
+  (condition-case nil
+      (progn
+        (treesit-query-compile
+         language
+         `(,(alist-get language markdown-modern-ts--grammar-probes) @node)
+         t)
+        t)
+    (treesit-query-error nil)))
+
 (defun markdown-modern-ts--ensure-grammar ()
   "Require Tree-sitter support and both Markdown grammars."
   (unless (treesit-available-p)
@@ -76,12 +98,19 @@ Indirect buffers can inherit parser references from their source buffer.")
                              '(markdown markdown-inline))))
     (when missing
       (user-error "Missing Markdown grammars: %s; run M-x markdown-modern-install-grammars"
-                  (mapconcat #'symbol-name missing ", ")))))
+                  (mapconcat #'symbol-name missing ", "))))
+  (let ((incompatible (seq-remove #'markdown-modern-ts--grammar-compatible-p
+                                  '(markdown markdown-inline))))
+    (when incompatible
+      (user-error "Incompatible Markdown grammars: %s; run M-x markdown-modern-install-grammars to replace them"
+                  (mapconcat #'symbol-name incompatible ", ")))))
 
 ;;;###autoload
 (defun markdown-modern-install-grammars ()
-  "Install any missing Markdown Tree-sitter grammars.
-Requires an Emacs build with Tree-sitter support, Git and a C compiler."
+  "Install any missing or incompatible Markdown Tree-sitter grammars.
+A grammar is incompatible when it lacks node types that markdown-modern
+queries, as an older grammar of the same name can.  Requires an Emacs
+build with Tree-sitter support, Git and a C compiler."
   (interactive)
   (unless (treesit-available-p)
     (user-error "Use an Emacs build with Tree-sitter support for markdown-modern"))
@@ -89,10 +118,14 @@ Requires an Emacs build with Tree-sitter support, Git and a C compiler."
       (let ((treesit-language-source-alist
              (append markdown-modern-ts--grammar-sources treesit-language-source-alist)))
         (dolist (language '(markdown markdown-inline))
-          (unless (treesit-language-available-p language)
+          (unless (and (treesit-language-available-p language)
+                       (markdown-modern-ts--grammar-compatible-p language))
             (treesit-install-language-grammar language))
           (unless (treesit-language-available-p language)
-            (error "Grammar unavailable after installation: %s" language)))
+            (error "Grammar unavailable after installation: %s" language))
+          (unless (markdown-modern-ts--grammar-compatible-p language)
+            (error "Grammar still incompatible after installation: %s; \
+check `treesit-extra-load-path' for an older copy" language)))
         (message "Markdown grammars are ready"))
     (error
      (user-error "Cannot install Markdown grammars: %s" (error-message-string err)))))
