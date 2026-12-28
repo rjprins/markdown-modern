@@ -90,6 +90,12 @@ BAD is a symbol holding a list, so a test can change it after installing."
     (should-not markdown-modern-ts--parser)
     (should-not (memq #'markdown-modern--jit-fontify jit-lock-functions))))
 
+(ert-deftest setup/grammar-check-compiles-the-block-query ()
+  "The check accepts the real grammar and rejects an unknown node type."
+  (should (markdown-modern-ts--grammar-compatible-p))
+  (let ((markdown-modern-ts--block-query '([(no_such_node)] @block)))
+    (should-not (markdown-modern-ts--grammar-compatible-p))))
+
 (ert-deftest setup/install-replaces-incompatible-grammar ()
   "The installer rebuilds an installed grammar that lacks needed node types."
   (let ((markdown-modern-setup-test--bad '(markdown)) installed)
@@ -118,7 +124,7 @@ BAD is a symbol holding a list, so a test can change it after installing."
                #'ignore))
       (let ((err (should-error (markdown-modern-install-grammars)
                                :type 'user-error)))
-        (should (string-match-p "still incompatible.*markdown"
+        (should (string-match-p "restart Emacs"
                                 (error-message-string err)))))))
 
 (ert-deftest setup/installation-error-keeps-diagnostic ()

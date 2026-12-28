@@ -118,9 +118,10 @@ Or activate manually with `M-x markdown-modern-mode` in any markdown buffer.
 
 After installing the package, run `M-x markdown-modern-install-grammars` once.
 It installs missing `markdown` and `markdown-inline` grammars and keeps any
-already installed ones that work, replacing an incompatible grammar of the same
-name, such as an older tree-sitter-markdown. The installer needs Git and a C compiler, and your
-Emacs build must include Tree-sitter support.
+already installed ones that work. It replaces an incompatible grammar of the
+same name, such as an older tree-sitter-markdown; restart Emacs after that. The
+installer needs Git and a C compiler, and your Emacs build must include
+Tree-sitter support.
 
 On Windows, GNU's Emacs build includes Tree-sitter but no C compiler. Install
 GCC first, for example with MSYS2: run `pacman -S mingw-w64-ucrt-x86_64-gcc`,
@@ -141,10 +142,10 @@ Then open a Markdown buffer or run `M-x markdown-modern-mode` again. Tree-sitter
 is used automatically. Prebuilt grammars supplied by your system also work if
 Emacs can find them.
 
-Opening a buffer never downloads grammars. If one is missing, mode activation
-stops with a message naming the grammar and the installer command. If Emacs
-lacks Tree-sitter support, use an Emacs build that includes it. If you upgrade
-from 1.x, run the installer once and remove any old
+Opening a buffer never downloads grammars. If one is missing or
+incompatible, mode activation stops with a message naming the grammar and the
+installer command. If Emacs lacks Tree-sitter support, use an Emacs build that
+includes it. If you upgrade from 1.x, run the installer once and remove any old
 `markdown-modern-ts--use-tree-sitter` setting from your init file.
 
 ### Quick Start
