@@ -12,7 +12,9 @@ on [Keep a Changelog](https://keepachangelog.com/).
   tree-sitter-markdown, which has no `list` or `pipe_table`. It kept such a
   grammar before, and every redisplay then failed with a `treesit-query-error`.
   The mode now refuses to start with that grammar and names the command.
-  Restart Emacs after replacing a grammar.
+  Restart Emacs after replacing a grammar. Thanks to Troy Hinckley
+  ([@CeleritasCelery](https://github.com/CeleritasCelery)) for this fix
+  ([#20](https://github.com/rjprins/markdown-modern/pull/20)).
 
 ## [2.3.0] - 2026-12-21
 
